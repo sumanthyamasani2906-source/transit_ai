@@ -140,7 +140,7 @@ class SupabaseApiTests(unittest.TestCase):
         self.assertEqual(auth_request.call_args.kwargs["headers"]["apikey"], "test-anon-key")
         self.assertIn(b"Bus Assistant", self.client.get("/user").data)
 
-    def test_passenger_registration_reports_email_confirmation(self):
+    def test_passenger_registration_without_session_prompts_sign_in(self):
         auth_response = Mock(
             status_code=200,
             json=Mock(return_value={"user": {"id": "passenger-id", "email": "rider@example.com"}}),
@@ -157,7 +157,8 @@ class SupabaseApiTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertFalse(response.get_json()["authenticated"])
-        self.assertIn(b"Check your email", response.data)
+        self.assertIn(b"sign in instead", response.data)
+        self.assertNotIn(b"confirmation link", response.data)
         self.assertNotIn(b"Bus Assistant", self.client.get("/user").data)
 
     def test_passenger_login_sets_session_and_rejects_bad_credentials(self):

@@ -291,7 +291,7 @@ def passenger_register_api():
     return jsonify({
         'success': True,
         'authenticated': False,
-        'message': 'Check your email for a confirmation link, then sign in.',
+        'message': 'No new session was created. If this email is already registered, sign in instead.',
     })
 
 
@@ -321,7 +321,7 @@ def passenger_login_api():
         if response.status_code == 429:
             return jsonify({'error': 'Too many sign-in attempts. Please wait and try again.'}), 429
         if response.status_code in {400, 401, 422}:
-            return jsonify({'error': 'Email or password is incorrect. Confirm your email if you just registered.'}), 401
+            return jsonify({'error': 'Email or password is incorrect.'}), 401
         app.logger.error("Supabase Auth sign-in returned HTTP %s", response.status_code)
         return jsonify({'error': 'The sign-in service could not sign you in.'}), 502
 
@@ -405,7 +405,7 @@ def admin_register_api():
     return jsonify({
         'success': True,
         'authenticated': False,
-        'message': 'Check your email for a confirmation link, then sign in.',
+        'message': 'No new session was created. If this email is already registered, sign in instead.',
     })
 
 
@@ -434,7 +434,7 @@ def admin_login():
         if response.status_code == 429:
             return jsonify({'success': False, 'error': 'Too many sign-in attempts. Please wait and try again.'}), 429
         if response.status_code in {400, 401, 422}:
-            return jsonify({'success': False, 'error': 'Email or password is incorrect. Confirm your email if you just registered.'}), 401
+            return jsonify({'success': False, 'error': 'Email or password is incorrect.'}), 401
         app.logger.error("Supabase Auth admin sign-in returned HTTP %s", response.status_code)
         return jsonify({'success': False, 'error': 'The sign-in service could not sign you in.'}), 502
 

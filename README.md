@@ -72,7 +72,7 @@ Set the required values in your local environment and in the Render service's en
 
 ### Passenger accounts
 
-The `/user` passenger portal requires an account. Passengers can register and sign in with email and password using Supabase Auth. Configure the Supabase email provider and set `SUPABASE_ANON_KEY` in Render; if email confirmation is enabled, passengers must confirm their address before signing in. Set a stable `FLASK_SECRET_KEY` in Render so sessions remain valid across app restarts.
+The `/user` passenger portal requires an account. Passengers can register and sign in with email and password using Supabase Auth. Email confirmation is disabled in the Supabase Auth settings, so users can sign in without a confirmation link. Set a stable `FLASK_SECRET_KEY` in Render so sessions remain valid across app restarts.
 
 ## Usage
 
