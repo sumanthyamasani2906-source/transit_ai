@@ -137,20 +137,60 @@ def _search_places(query):
         if wait > 0:
             time.sleep(wait)
         _last_place_search_at = time.monotonic()
-        response = requests.get(
-            "https://nominatim.openstreetmap.org/search",
-            params={
-                "q": query,
-                "format": "jsonv2",
-                "addressdetails": "1",
-                "countrycodes": "in",
-                "limit": "6",
-            },
-            headers={"User-Agent": "TransitAI/1.0 (+https://ai-smart-bus-ofn1.onrender.com)"},
-            timeout=15,
-        )
-        response.raise_for_status()
-        results = response.json()
+        try:
+            response = requests.get(
+                "https://nominatim.openstreetmap.org/search",
+                params={
+                    "q": query,
+                    "format": "jsonv2",
+                    "addressdetails": "1",
+                    "countrycodes": "in",
+                    "limit": "6",
+                },
+                headers={"User-Agent": "TransitAI/1.0 (+https://ai-smart-bus-ofn1.onrender.com)"},
+                timeout=15,
+            )
+            response.raise_for_status()
+            results = response.json()
+        except requests.RequestException:
+            app.logger.warning("Nominatim place search failed; trying Open-Meteo geocoding", exc_info=True)
+            response = requests.get(
+                "https://geocoding-api.open-meteo.com/v1/search",
+                params={
+                    "name": query,
+                    "count": "6",
+                    "language": "en",
+                    "format": "json",
+                    "countryCode": "IN",
+                },
+                timeout=15,
+            )
+            response.raise_for_status()
+            fallback_result = response.json()
+            fallback_places = fallback_result.get("results", []) if isinstance(fallback_result, dict) else None
+            if not isinstance(fallback_places, list):
+                raise ValueError("Fallback place search service returned an invalid response")
+            results = [
+                {
+                    "name": place.get("name"),
+                    "display_name": ", ".join(
+                        part for part in (
+                            place.get("name"),
+                            place.get("admin2"),
+                            place.get("admin1"),
+                            place.get("country"),
+                        ) if isinstance(part, str) and part
+                    ),
+                    "lon": place.get("longitude"),
+                    "lat": place.get("latitude"),
+                }
+                for place in fallback_places
+                if (
+                    isinstance(place, dict)
+                    and isinstance(place.get("country_code"), str)
+                    and place["country_code"].upper() == "IN"
+                )
+            ]
         if not isinstance(results, list):
             raise ValueError("Place search service returned an invalid response")
 

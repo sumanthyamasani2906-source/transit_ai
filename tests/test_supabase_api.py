@@ -311,6 +311,34 @@ class SupabaseApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 502)
         self.assertIn("invalid response", response.get_json()["error"])
 
+    def test_place_search_falls_back_to_open_meteo_when_nominatim_is_unavailable(self):
+        fallback_response = Mock(json=Mock(return_value={
+            "results": [{
+                "name": "Tirupati",
+                "latitude": 13.63551,
+                "longitude": 79.41989,
+                "admin2": "Tirupati",
+                "admin1": "Andhra Pradesh",
+                "country": "India",
+                "country_code": "IN",
+            }],
+        }))
+        with patch.object(
+            transit_app.requests,
+            "get",
+            side_effect=[transit_app.requests.RequestException("Nominatim unavailable"), fallback_response],
+        ) as provider:
+            response = self.client.get("/api/places/search?q=Tirupati")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_json()["features"][0], {
+            "name": "Tirupati",
+            "label": "Tirupati, Tirupati, Andhra Pradesh, India",
+            "coordinates": [79.41989, 13.63551],
+        })
+        self.assertEqual(provider.call_count, 2)
+        self.assertEqual(provider.call_args.args[0], "https://geocoding-api.open-meteo.com/v1/search")
+
     def test_driving_route_normalizes_osrm_result(self):
         provider_response = Mock(json=Mock(return_value={
             "routes": [{
