@@ -145,7 +145,6 @@
         let latestLocation = null;
         let scheduledStops = []; 
         let isUpdatingRoute = false; 
-        let hasReceivedFirstLocation = false;
         let crowdModel = null;
         let isAnalyzingFrame = false;
         let recentCrowdCounts = [];
@@ -265,10 +264,7 @@
             startLocationTracking();
             setInterval(updateSupabase, 30000);
             await getScheduledStops();
-            if (latestLocation && scheduledStops.length && !hasReceivedFirstLocation) {
-                scheduledStops[0].visited = true;
-                hasReceivedFirstLocation = true;
-                renderStopsList();
+            if (latestLocation && scheduledStops.length) {
                 updateDynamicRoute(latestLocation.latitude, latestLocation.longitude);
             }
             await setupCamera();
@@ -379,11 +375,6 @@
         function handleLocationUpdate(position) {
             const { latitude, longitude } = position.coords;
             latestLocation = { latitude, longitude };
-            if (!hasReceivedFirstLocation && scheduledStops.length) {
-                scheduledStops[0].visited = true;
-                hasReceivedFirstLocation = true;
-                renderStopsList();
-            }
             locationInfoEl.innerHTML = `<strong>Location:</strong> ${latitude.toFixed(4)}, ${longitude.toFixed(4)}`;
             busMarker.setLatLng([latitude, longitude]);
             if (!lastUpdateTime) map.setView([latitude, longitude], 14);
