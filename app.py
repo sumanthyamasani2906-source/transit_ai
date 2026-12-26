@@ -37,13 +37,13 @@ _driver_token_serializer = URLSafeTimedSerializer(app.secret_key, salt="driver-a
 _person_detector = None
 _place_search_lock = threading.Lock()
 _place_search_cache = {}
+_place_reverse_cache = {}
 _last_place_search_at = 0.0
 
 
 @app.context_processor
 def inject_frontend_api_keys():
     return {
-        "ORS_API_KEY": os.getenv("ORS_API_KEY", ""),
         "OPENWEATHER_API_KEY": os.getenv("OPENWEATHER_API_KEY", ""),
     }
 
@@ -230,6 +230,59 @@ def _search_places(query):
         return places
 
 
+def _reverse_place_name(latitude, longitude):
+    global _last_place_search_at
+    cache_key = f"{latitude:.3f},{longitude:.3f}"
+    now = time.monotonic()
+    with _place_search_lock:
+        cached = _place_reverse_cache.get(cache_key)
+        if cached and cached[0] > now:
+            return cached[1]
+
+        wait = 1.0 - (now - _last_place_search_at)
+        if wait > 0:
+            time.sleep(wait)
+        _last_place_search_at = time.monotonic()
+        response = requests.get(
+            "https://nominatim.openstreetmap.org/reverse",
+            params={
+                "lat": latitude,
+                "lon": longitude,
+                "format": "jsonv2",
+                "addressdetails": "1",
+                "zoom": "10",
+            },
+            headers={"User-Agent": "TransitAI/1.0 (+https://ai-smart-bus-ofn1.onrender.com)"},
+            timeout=15,
+        )
+        response.raise_for_status()
+        result = response.json()
+        if not isinstance(result, dict):
+            raise ValueError("Reverse place search service returned an invalid response")
+        address = result.get("address")
+        if not isinstance(address, dict):
+            address = {}
+        name = next(
+            (
+                address[key]
+                for key in ("city", "town", "village", "municipality", "county", "state_district")
+                if isinstance(address.get(key), str) and address[key]
+            ),
+            None,
+        )
+        if name is None and isinstance(result.get("display_name"), str):
+            name = result["display_name"].split(",", 1)[0] or None
+
+        if len(_place_reverse_cache) >= 300:
+            expired = [key for key, value in _place_reverse_cache.items() if value[0] <= time.monotonic()]
+            for key in expired:
+                _place_reverse_cache.pop(key, None)
+            if len(_place_reverse_cache) >= 300:
+                _place_reverse_cache.pop(next(iter(_place_reverse_cache)))
+        _place_reverse_cache[cache_key] = (time.monotonic() + 600, name)
+        return name
+
+
 def _bus_from_database(row):
     bus = {api_field: row.get(db_field) for api_field, db_field in BUS_FIELDS.items()}
     bus.update({
@@ -357,6 +410,28 @@ def place_search_api():
     except (TypeError, ValueError):
         app.logger.exception("OpenStreetMap place search returned an invalid response")
         return jsonify({'error': 'The place search service returned an invalid response.'}), 502
+
+
+@app.route('/api/places/reverse')
+def place_reverse_api():
+    try:
+        latitude = float(request.args['lat'])
+        longitude = float(request.args['lon'])
+    except (KeyError, TypeError, ValueError):
+        return jsonify({'error': 'Valid latitude and longitude are required.'}), 400
+    if not math.isfinite(latitude) or not math.isfinite(longitude):
+        return jsonify({'error': 'Coordinates must be finite numbers.'}), 400
+    if not (-90 <= latitude <= 90 and -180 <= longitude <= 180):
+        return jsonify({'error': 'Coordinates are outside the valid map range.'}), 400
+
+    try:
+        return jsonify({'name': _reverse_place_name(latitude, longitude)})
+    except requests.RequestException:
+        app.logger.exception("Could not reach OpenStreetMap reverse place search")
+        return jsonify({'error': 'Location name lookup is temporarily unavailable.'}), 502
+    except (TypeError, ValueError):
+        app.logger.exception("OpenStreetMap reverse place search returned an invalid response")
+        return jsonify({'error': 'The location search service returned an invalid response.'}), 502
 
 
 @app.route('/api/routes/driving')

@@ -65,10 +65,9 @@ Bus records and live bus updates are stored in Supabase. Create a Supabase proje
 * `SUPABASE_URL` – the project URL.
 * `SUPABASE_SERVICE_ROLE_KEY` – the project service-role key. Keep it private; never add it to browser code or commit it.
 * `SUPABASE_ANON_KEY` – the project's anon or publishable API key, used by Flask for passenger and administrator authentication.
-* `ORS_API_KEY` – OpenRouteService key used for passenger map lookups.
 * `OPENWEATHER_API_KEY` – OpenWeather key used by the driver dashboard.
 
-Set the required values in your local environment and in the Render service's environment settings. The service-role key is used only by Flask; row-level security is enabled on the `buses` table, and the browser accesses bus data through Flask's API. Route/weather keys are injected into the pages at runtime for their browser-based API requests; restrict those keys to the required APIs and your domains. The administrator route editor and driver dashboard use OpenStreetMap Nominatim (with Open-Meteo as a geocoding fallback) for place searches and OSRM for driving routes, so they do not require an OpenRouteService key. Rerun [`supabase/schema.sql`](supabase/schema.sql) when updating an existing database so newly added bus-location and crowd fields are created. The new database starts empty; add buses through the administrator portal after configuring Supabase. Driver passwords are stored as hashes.
+Set the required values in your local environment and in the Render service's environment settings. The service-role key is used only by Flask; row-level security is enabled on the `buses` table, and the browser accesses bus data through Flask's API. The driver dashboard uses the OpenWeather key for weather information. Passenger, administrator, and driver place searches use OpenStreetMap Nominatim (with Open-Meteo as a search fallback where supported), and driving routes use OSRM through Flask; maps do not require an OpenRouteService key. Rerun [`supabase/schema.sql`](supabase/schema.sql) when updating an existing database so newly added bus-location and crowd fields are created. The new database starts empty; add buses through the administrator portal after configuring Supabase. Driver passwords are stored as hashes.
 
 ### Passenger accounts
 

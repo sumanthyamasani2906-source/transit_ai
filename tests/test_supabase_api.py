@@ -13,12 +13,14 @@ class SupabaseApiTests(unittest.TestCase):
         self.original_anon_key = transit_app.SUPABASE_ANON_KEY
         self.original_admin_emails = transit_app.ADMIN_EMAILS
         self.original_place_search_cache = transit_app._place_search_cache
+        self.original_place_reverse_cache = transit_app._place_reverse_cache
         self.original_last_place_search_at = transit_app._last_place_search_at
         transit_app.SUPABASE_URL = "https://example.supabase.co"
         transit_app.SUPABASE_SERVICE_ROLE_KEY = "test-service-key"
         transit_app.SUPABASE_ANON_KEY = "test-anon-key"
         transit_app.ADMIN_EMAILS = {"admin@example.com"}
         transit_app._place_search_cache = {}
+        transit_app._place_reverse_cache = {}
         transit_app._last_place_search_at = 0.0
 
     def tearDown(self):
@@ -27,6 +29,7 @@ class SupabaseApiTests(unittest.TestCase):
         transit_app.SUPABASE_ANON_KEY = self.original_anon_key
         transit_app.ADMIN_EMAILS = self.original_admin_emails
         transit_app._place_search_cache = self.original_place_search_cache
+        transit_app._place_reverse_cache = self.original_place_reverse_cache
         transit_app._last_place_search_at = self.original_last_place_search_at
 
     def test_landing_page_uses_transitai_brand_without_removed_intro(self):
@@ -117,6 +120,10 @@ class SupabaseApiTests(unittest.TestCase):
         self.assertIn(b"Bus Assistant", response.data)
         self.assertIn(b"rider@example.com", response.data)
         self.assertNotIn(b"Create account", response.data)
+        self.assertIn(b"/api/places/reverse?", response.data)
+        self.assertIn(b"/api/places/search?", response.data)
+        self.assertIn(b"/api/routes/driving?", response.data)
+        self.assertNotIn(b"openrouteservice", response.data.lower())
 
     def test_passenger_registration_starts_session_without_returning_auth_token(self):
         auth_response = Mock(
@@ -338,6 +345,40 @@ class SupabaseApiTests(unittest.TestCase):
         })
         self.assertEqual(provider.call_count, 2)
         self.assertEqual(provider.call_args.args[0], "https://geocoding-api.open-meteo.com/v1/search")
+
+    def test_reverse_place_search_normalizes_city_name(self):
+        provider_response = Mock(json=Mock(return_value={
+            "address": {"city": "Chennai", "state": "Tamil Nadu"},
+        }))
+        with patch.object(transit_app.requests, "get", return_value=provider_response) as provider:
+            response = self.client.get("/api/places/reverse?lat=13.08&lon=80.27")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_json(), {"name": "Chennai"})
+        self.assertEqual(
+            provider.call_args.args[0],
+            "https://nominatim.openstreetmap.org/reverse",
+        )
+        self.assertEqual(provider.call_args.kwargs["params"]["lat"], 13.08)
+        self.assertEqual(provider.call_args.kwargs["params"]["lon"], 80.27)
+
+    def test_reverse_place_search_rejects_invalid_coordinates_without_calling_provider(self):
+        with patch.object(transit_app.requests, "get") as provider:
+            response = self.client.get("/api/places/reverse?lat=91&lon=80.27")
+
+        self.assertEqual(response.status_code, 400)
+        provider.assert_not_called()
+
+    def test_reverse_place_search_reports_provider_failures(self):
+        with patch.object(
+            transit_app.requests,
+            "get",
+            side_effect=transit_app.requests.RequestException("Nominatim unavailable"),
+        ):
+            response = self.client.get("/api/places/reverse?lat=13.08&lon=80.27")
+
+        self.assertEqual(response.status_code, 502)
+        self.assertIn("temporarily unavailable", response.get_json()["error"])
 
     def test_driving_route_normalizes_osrm_result(self):
         provider_response = Mock(json=Mock(return_value={

@@ -119,9 +119,6 @@
 
     <script src="{{ url_for('static', filename='js/bus-api.js') }}"></script>
     <script>
-        // --- CONFIGURATION ---        
-        const ORS_API_KEY = {{ ORS_API_KEY|tojson }};
-
         // --- DOM ELEMENTS & SPEECH API SETUP ---
         const chatMessages = document.getElementById('chat-messages');
         const userInput = document.getElementById('user-input');
@@ -430,13 +427,13 @@
             if (!infoEl) return;
             
             const directDistContainer = infoEl.querySelector('.direct-dist-container');
-            const directRoute = await getORSRoute([userLocation.longitude, userLocation.latitude], [bus.currentLon, bus.currentLat]);
+            const directRoute = await getDrivingRoute([userLocation.longitude, userLocation.latitude], [bus.currentLon, bus.currentLat]);
             if (directRoute && directRoute.features) {
                 const summary = directRoute.features[0].properties.summary;
                 const distKm = (summary.distance / 1000);
                 const timeMin = Math.round(summary.duration / 60);
                 directDistContainer.innerHTML = distKm < 0.15 ? lang.bus_arriving_message : lang.direct_dist_message.replace('{distance}', distKm.toFixed(1)).replace('{time}', timeMin);
-            } else directDistContainer.innerHTML = '<p class="text-amber-700">Road directions are unavailable. Check the mapping service key, network, or API quota.</p>';
+            } else directDistContainer.innerHTML = '<p class="text-amber-700">Road directions are temporarily unavailable. Please check your connection and try again.</p>';
 
             const detailsContainer = infoEl.querySelector('.bus-details-container');
             const translatedRoute = getTranslatedRoute(bus.source, bus.destination, langSelect.value);
@@ -454,8 +451,8 @@
 
             const interceptContainer = infoEl.querySelector('.intercept-plan-container');
             if (interceptStop) {
-                const etaUser = await getORSRoute([userLocation.longitude, userLocation.latitude], interceptStop.coords);
-                const etaBus = await getORSRoute([bus.currentLon, bus.currentLat], interceptStop.coords);
+                const etaUser = await getDrivingRoute([userLocation.longitude, userLocation.latitude], interceptStop.coords);
+                const etaBus = await getDrivingRoute([bus.currentLon, bus.currentLat], interceptStop.coords);
                 let interceptHtml = `<div class="section-title">${lang.intercept_plan_title}</div><p>${lang.intercept_stop_message.replace('{stopName}', interceptStop.name)}</p><div class="info-grid">`;
                 interceptHtml += `<div class="info-card"><h3>📍 ${lang.eta_user}</h3><p>${etaUser ? Math.round(etaUser.features[0].properties.summary.duration / 60) + ' min' : '--'}</p></div>`;
                 interceptHtml += `<div class="info-card"><h3>🚌 ${lang.eta_bus}</h3><p>${etaBus ? Math.round(etaBus.features[0].properties.summary.duration / 60) + ' min' : '--'}</p></div>`;
@@ -533,13 +530,13 @@
         async function findBestInterceptStop(bus, userLoc) {
             const stopNames = [...new Set([bus.source, ...Array.from({ length: 10 }, (_, i) => bus[`stop${i + 1}`]), bus.destination].filter(Boolean))];
             const geocoded = await Promise.all(stopNames.map(async (name, originalIndex) => {
-                const features = await getORSGeocode(name);
+                const features = await getPlaceGeocode(name);
                 return features[0] ? { name, coords: features[0].geometry.coordinates, originalIndex } : null;
             }));
             const allStops = geocoded.filter(Boolean);
             if (!allStops.length) return null;
 
-            const busRoutes = await Promise.all(allStops.map(stop => getORSRoute([Number(bus.currentLon), Number(bus.currentLat)], stop.coords)));
+            const busRoutes = await Promise.all(allStops.map(stop => getDrivingRoute([Number(bus.currentLon), Number(bus.currentLat)], stop.coords)));
             let nextStopIndex = allStops[0].originalIndex;
             let minEta = Infinity;
             busRoutes.forEach((route, index) => {
@@ -550,7 +547,7 @@
                 }
             });
             const upcomingStops = allStops.filter(stop => stop.originalIndex >= nextStopIndex);
-            const userRoutes = await Promise.all(upcomingStops.map(stop => getORSRoute([userLoc.longitude, userLoc.latitude], stop.coords)));
+            const userRoutes = await Promise.all(upcomingStops.map(stop => getDrivingRoute([userLoc.longitude, userLoc.latitude], stop.coords)));
             let bestStop = null;
             let minUserDistance = Infinity;
             userRoutes.forEach((route, index) => {
@@ -562,15 +559,31 @@
             });
             return bestStop || upcomingStops[0] || null;
         }
-        async function getCityName(coords) { if (!ORS_API_KEY || ORS_API_KEY.includes('YOUR_')) return null; const url = `https://api.openrouteservice.org/geocode/reverse?api_key=${ORS_API_KEY}&point.lon=${coords.longitude}&point.lat=${coords.latitude}`; try { const response = await fetch(url); const data = await response.json(); if (data.features && data.features.length > 0) { return data.features[0].properties.locality || data.features[0].properties.county; } return null; } catch (e) { return null; } }
-        async function getORSGeocode(placeName) {
-            if (!ORS_API_KEY || ORS_API_KEY.includes('YOUR_')) return [];
+        async function getCityName(coords) {
+            try {
+                const params = new URLSearchParams({ lat: coords.latitude, lon: coords.longitude });
+                const response = await fetch(`/api/places/reverse?${params}`);
+                if (!response.ok) throw new Error(`Location lookup failed (${response.status})`);
+                const data = await response.json();
+                return typeof data.name === 'string' && data.name ? data.name : null;
+            } catch (error) {
+                console.warn('Could not determine your nearby location:', error);
+                return null;
+            }
+        }
+        async function getPlaceGeocode(placeName) {
             const key = placeName.trim().toLowerCase();
             if (geocodeCache.has(key)) return geocodeCache.get(key);
-            const request = fetch(`https://api.openrouteservice.org/geocode/search?api_key=${ORS_API_KEY}&text=${encodeURIComponent(placeName)}&boundary.country=IND&size=1`)
+            const params = new URLSearchParams({ q: placeName });
+            const request = fetch(`/api/places/search?${params}`)
                 .then(async response => {
                     if (!response.ok) throw new Error(`Destination lookup failed (${response.status})`);
-                    return (await response.json()).features || [];
+                    const places = (await response.json()).features;
+                    if (!Array.isArray(places)) throw new Error('Place search returned an invalid response');
+                    return places.map(place => ({
+                        geometry: { coordinates: place.coordinates },
+                        properties: { name: place.name, label: place.label }
+                    }));
                 })
                 .then(features => {
                     if (!features.length) geocodeCache.delete(key);
@@ -580,17 +593,18 @@
             geocodeCache.set(key, request);
             return request;
         }
-        async function getORSRoute(start, end) {
-            if (!ORS_API_KEY || ORS_API_KEY.includes('YOUR_')) return null;
+        async function getDrivingRoute(start, end) {
             try {
-                const response = await fetch('https://api.openrouteservice.org/v2/directions/driving-car/geojson', {
-                    method: 'POST',
-                    headers: { 'Authorization': ORS_API_KEY, 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ coordinates: [start, end] })
+                const params = new URLSearchParams({
+                    startLon: start[0],
+                    startLat: start[1],
+                    endLon: end[0],
+                    endLat: end[1]
                 });
+                const response = await fetch(`/api/routes/driving?${params}`);
                 if (!response.ok) {
                     const details = await response.json().catch(() => ({}));
-                    console.warn('Directions service error:', details.error?.message || response.statusText);
+                    console.warn('Directions service error:', details.error || response.statusText);
                     return null;
                 }
                 const data = await response.json();
@@ -600,7 +614,7 @@
                 return null;
             }
         }
-        async function drawRouteOnMap(start, end, color) { const d = await getORSRoute(start, end); if (d && d.features) L.geoJSON(d, { style: { color, weight: 5, opacity: 0.7 } }).addTo(routeLayers); }
+        async function drawRouteOnMap(start, end, color) { const d = await getDrivingRoute(start, end); if (d && d.features) L.geoJSON(d, { style: { color, weight: 5, opacity: 0.7 } }).addTo(routeLayers); }
         function addUserMessage(text) { const m = document.createElement('div'); m.className = `message user-message`; m.innerHTML = `<div class="message-content">${text}</div>`; chatMessages.appendChild(m); scrollToBottom(); }
         function toggleInput(disabled) { userInput.disabled = disabled; sendBtn.disabled = disabled; }
         function scrollToBottom() { chatMessages.scrollTop = chatMessages.scrollHeight; }
