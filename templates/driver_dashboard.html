@@ -1,0 +1,589 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Driver Dashboard — TransitFlow</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3"></script>
+
+    <style>
+        body { font-family: 'Inter', sans-serif; }
+        #map { height: 400px; border-radius: 0.5rem; }
+        #live-video {
+            width: 100%;
+            height: auto;
+            border-radius: 0.5rem;
+        }
+        .data-card {
+            background-color: white;
+            padding: 1.5rem;
+            border-radius: 0.5rem;
+            box-shadow: 0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1);
+        }
+    </style>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/transit-ui.css') }}">
+</head>
+<body class="bg-gray-100 transit-page transit-driver">
+
+    <header class="bg-white shadow-md">
+        <nav class="container mx-auto px-6 py-4 flex justify-between items-center">
+            <div id="welcome-message" class="text-xl md:text-2xl font-bold text-gray-800">
+                Driver Dashboard
+            </div>
+            <a href="/" id="logout-button" class="bg-red-500 hover:bg-red-600 text-white font-semibold py-2 px-4 rounded-lg">Logout</a>
+        </nav>
+    </header>
+
+    <main class="container mx-auto p-4 md:p-6">
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <div class="lg:col-span-2 space-y-6">
+                <div class="data-card">
+                    <h2 class="text-xl font-semibold text-gray-700 border-b pb-2 mb-4">Live Map & Route</h2>
+                    <div id="map"></div>
+                </div>
+                <div class="data-card">
+                    <h2 class="text-xl font-semibold text-gray-700 border-b pb-2 mb-4">Scheduled Stops</h2>
+                    <ul id="stops-list" class="list-none space-y-2"></ul>
+                </div>
+            </div>
+
+            <div class="space-y-6">
+                <div class="data-card">
+                    <h2 class="text-xl font-semibold text-gray-700 border-b pb-2 mb-4">Live Status</h2>
+                    <div class="space-y-3">
+                        <div id="weather-info"><strong>Weather:</strong> Fetching...</div>
+                        <div id="location-info"><strong>Location:</strong> Initializing...</div>
+                        <div id="destination-info" class="text-purple-600 font-semibold"><strong>Destination:</strong> Calculating...</div>
+                        <div id="eta-info" class="text-purple-600"><strong>ETA:</strong> Calculating...</div>
+                        <div id="upcoming-stop-info" class="text-indigo-600 font-bold"></div>
+                        <div id="update-status" class="text-sm text-gray-500">Awaiting first update...</div>
+                    </div>
+                </div>
+                <div class="data-card">
+                    <div class="crowd-card-heading">
+                        <h2 class="text-xl font-semibold text-gray-700 border-b pb-2 mb-4">Crowd Level Monitor</h2>
+                        <span id="camera-state" class="camera-live-badge"><i></i> CONNECTING</span>
+                    </div>
+                    <div class="camera-feed">
+                        <video id="live-video" autoplay muted playsinline></video>
+                        <canvas id="detection-overlay" aria-hidden="true"></canvas>
+                        <span class="camera-view-label">Cabin camera · people detection</span>
+                    </div>
+                    <p id="model-status" class="text-center text-gray-500 mt-2">Starting camera and loading the in-browser people detector...</p>
+                    <section id="crowd-level-card" class="crowd-level-card crowd-level-waiting" aria-live="polite">
+                        <div class="crowd-level-topline">
+                            <div><span class="crowd-label">OBSERVED CROWD LEVEL</span><strong id="crowd-level">Waiting for scan</strong></div>
+                            <span class="crowd-count-value"><strong id="crowd-count">--</strong><small>people in frame</small></span>
+                        </div>
+                        <div class="crowd-meter" role="progressbar" aria-label="Camera-observed crowd compared with vehicle capacity" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+                            <span id="crowd-meter-fill"></span>
+                        </div>
+                        <div class="crowd-level-footer"><span id="crowd-percent">Capacity estimate unavailable</span><span id="crowd-last-scan">No scan yet</span></div>
+                    </section>
+                    <p class="crowd-disclaimer">Camera counts only people visible in this frame. Keep the cabin camera pointed toward passengers; this is an estimate, not a passenger counter.</p>
+                </div>
+                <div class="data-card">
+                    <h2 class="text-xl font-semibold text-gray-700 border-b pb-2 mb-4">Capacity & Seat Estimate</h2>
+                    <div class="space-y-4">
+                            <div>
+                                <label for="total-seats" class="block text-sm font-medium text-gray-700">Total Seats (Capacity):</label>
+                                <input type="number" id="total-seats" value="50" min="1" max="1000" step="1" class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 sm:text-sm p-2">
+                            </div>
+                        <div>
+                            <label for="available-seats" class="block text-sm font-bold text-gray-700">Estimated remaining seats (camera-based):</label>
+                             <input type="text" id="available-seats" placeholder="Waiting for a successful camera scan" class="mt-1 block w-full rounded-md border-gray-300 shadow-sm sm:text-lg p-2 font-bold bg-gray-200 cursor-not-allowed" readonly>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <script src="{{ url_for('static', filename='js/bus-api.js') }}"></script>
+    <script>
+        // --- CONFIGURATION ---
+        const ORS_API_KEY = {{ ORS_API_KEY|tojson }};
+        const OPENWEATHER_API_KEY = {{ OPENWEATHER_API_KEY|tojson }};
+        const ARRIVAL_THRESHOLD_METERS = 150; // How close to a stop to consider it "visited"
+
+        // --- DOM ELEMENTS ---
+        const welcomeMessageEl = document.getElementById('welcome-message');
+        const mapEl = document.getElementById('map');
+        const stopsListEl = document.getElementById('stops-list');
+        const weatherInfoEl = document.getElementById('weather-info');
+        const locationInfoEl = document.getElementById('location-info');
+        const updateStatusEl = document.getElementById('update-status');
+        const destinationInfoEl = document.getElementById('destination-info');
+        const etaInfoEl = document.getElementById('eta-info');
+        const upcomingStopInfoEl = document.getElementById('upcoming-stop-info');
+        const videoEl = document.getElementById('live-video');
+        const modelStatusEl = document.getElementById('model-status');
+        const totalSeatsInput = document.getElementById('total-seats');
+        const crowdCountEl = document.getElementById('crowd-count');
+        const availableSeatsInput = document.getElementById('available-seats');
+        const detectionOverlay = document.getElementById('detection-overlay');
+        const crowdLevelCard = document.getElementById('crowd-level-card');
+        const crowdLevelEl = document.getElementById('crowd-level');
+        const crowdMeter = document.querySelector('.crowd-meter');
+        const crowdMeterFill = document.getElementById('crowd-meter-fill');
+        const crowdPercentEl = document.getElementById('crowd-percent');
+        const crowdLastScanEl = document.getElementById('crowd-last-scan');
+        const cameraStateEl = document.getElementById('camera-state');
+
+        // --- STATE ---
+        let map, busMarker, routePolyline;
+        let loggedInBus = null;
+        let lastUpdateTime = null;
+        let scheduledStops = []; 
+        let isUpdatingRoute = false; 
+        let hasReceivedFirstLocation = false;
+        let crowdModel = null;
+        let isAnalyzingFrame = false;
+        let recentCrowdCounts = [];
+        let smoothedCrowdCount = null;
+        let lastSuccessfulScanAt = null;
+        let crowdStaleReported = false;
+
+        function updateAvailableSeats() {
+            const total = Number.parseInt(totalSeatsInput.value, 10);
+            if (!Number.isFinite(total) || total < 1 || !Number.isFinite(smoothedCrowdCount)) {
+                availableSeatsInput.value = '';
+                return;
+            }
+            availableSeatsInput.value = Math.max(0, total - smoothedCrowdCount);
+        }
+
+        function updateCrowdLevel(count) {
+            smoothedCrowdCount = count;
+            crowdCountEl.textContent = String(count);
+            const capacity = Number.parseInt(totalSeatsInput.value, 10);
+            if (!Number.isFinite(capacity) || capacity < 1) {
+                crowdLevelCard.classList.remove('crowd-level-low', 'crowd-level-moderate', 'crowd-level-high', 'crowd-level-full');
+                crowdLevelCard.classList.add('crowd-level-waiting');
+                crowdLevelEl.textContent = 'Set vehicle capacity';
+                crowdPercentEl.textContent = 'Enter capacity to estimate crowd level';
+                crowdMeterFill.style.width = '0%';
+                crowdMeter.setAttribute('aria-valuenow', '0');
+                updateAvailableSeats();
+                return;
+            }
+
+            const percent = Math.min(100, Math.round((count / capacity) * 100));
+            const level = percent <= 25 ? 'Low' : percent <= 55 ? 'Moderate' : percent <= 80 ? 'High' : percent < 100 ? 'Very high' : 'At capacity';
+            crowdLevelCard.classList.remove('crowd-level-waiting', 'crowd-level-low', 'crowd-level-moderate', 'crowd-level-high', 'crowd-level-full');
+            crowdLevelCard.classList.add(percent <= 25 ? 'crowd-level-low' : percent <= 55 ? 'crowd-level-moderate' : percent <= 80 ? 'crowd-level-high' : 'crowd-level-full');
+            crowdLevelEl.textContent = level;
+            crowdPercentEl.textContent = `${percent}% of configured capacity · observed estimate`;
+            crowdMeterFill.style.width = `${percent}%`;
+            crowdMeter.setAttribute('aria-valuenow', String(percent));
+            updateAvailableSeats();
+        }
+
+        function drawDetectionBoxes(predictions) {
+            const context = detectionOverlay.getContext('2d');
+            const width = videoEl.videoWidth;
+            const height = videoEl.videoHeight;
+            if (!context || !width || !height) return;
+            if (detectionOverlay.width !== width || detectionOverlay.height !== height) {
+                detectionOverlay.width = width;
+                detectionOverlay.height = height;
+            }
+            context.clearRect(0, 0, width, height);
+            predictions.filter(item => item.class === 'person' && item.score >= 0.45).forEach(item => {
+                const [x, y, boxWidth, boxHeight] = item.bbox;
+                context.strokeStyle = '#63f2bf';
+                context.lineWidth = Math.max(3, width / 240);
+                context.strokeRect(x, y, boxWidth, boxHeight);
+                context.fillStyle = '#063c35';
+                context.fillRect(x, Math.max(0, y - 28), 112, 26);
+                context.fillStyle = '#ffffff';
+                context.font = `bold ${Math.max(16, width / 40)}px sans-serif`;
+                context.fillText(`PERSON ${Math.round(item.score * 100)}%`, x + 5, Math.max(19, y - 9));
+            });
+        }
+
+        function markCrowdReadingStale() {
+            if (!lastSuccessfulScanAt || crowdStaleReported || Date.now() - lastSuccessfulScanAt <= 20000) return;
+            crowdStaleReported = true;
+            smoothedCrowdCount = null;
+            recentCrowdCounts = [];
+            crowdLevelCard.classList.remove('crowd-level-low', 'crowd-level-moderate', 'crowd-level-high', 'crowd-level-full');
+            crowdLevelCard.classList.add('crowd-level-unavailable');
+            crowdLevelEl.textContent = 'Scan stale';
+            crowdPercentEl.textContent = 'Live count unavailable; seat estimate withheld';
+            crowdMeterFill.style.width = '0%';
+            crowdMeter.setAttribute('aria-valuenow', '0');
+            crowdLastScanEl.textContent = 'No recent scan';
+            crowdCountEl.textContent = '--';
+            availableSeatsInput.value = '';
+            cameraStateEl.lastChild.textContent = ' STALE';
+            cameraStateEl.classList.remove('is-live');
+            cameraStateEl.classList.add('is-offline');
+            clearPersistedCrowdEstimate('stale');
+        }
+
+        function clearPersistedCrowdEstimate(level) {
+            if (!loggedInBus?.objectId) return;
+            BusAPI.update(loggedInBus.objectId, {
+                availableSeats: null,
+                visiblePeopleCount: null,
+                crowdLevel: level
+            }).catch(error => console.warn('Could not clear stale crowd estimate:', error));
+        }
+
+        // --- INITIALIZATION ---
+        document.addEventListener('DOMContentLoaded', async () => {
+            const busString = localStorage.getItem('loggedInBus');
+            if (!busString) { window.location.href = '/'; return; }
+            loggedInBus = JSON.parse(busString);
+            if (!loggedInBus.driverToken) {
+                localStorage.removeItem('loggedInBus');
+                window.location.href = '/';
+                return;
+            }
+            
+            welcomeMessageEl.textContent = `Welcome, Driver of Bus #${loggedInBus.busNumber}`;
+            totalSeatsInput.value = loggedInBus.totalSeats || 50;
+            
+            // MODIFIED: Setup calculation logic
+            updateAvailableSeats();
+            totalSeatsInput.addEventListener('input', () => {
+                if (Number.isFinite(smoothedCrowdCount)) updateCrowdLevel(smoothedCrowdCount);
+                else updateAvailableSeats();
+            });
+
+            initializeMap();
+            await getScheduledStops(); 
+            startLocationTracking();
+            await setupCamera();
+            
+            setInterval(updateSupabase, 30000);
+            window.setInterval(() => {
+                analyzeFrame();
+                markCrowdReadingStale();
+            }, 5000);
+        });
+
+        // --- MAP & ROUTING ---
+        function initializeMap() {
+            map = L.map('map').setView([20.5937, 78.9629], 5);
+            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png').addTo(map);
+            const busIcon = L.icon({
+                iconUrl: 'https://img.icons8.com/plasticine/100/000000/bus.png',
+                iconSize: [40, 40], iconAnchor: [20, 20], popupAnchor: [0, -20]
+            });
+            busMarker = L.marker([20.5937, 78.9629], { title: "My Location", icon: busIcon }).addTo(map);
+        }
+        
+        async function getScheduledStops() {
+            try {
+                const busData = await BusAPI.get(loggedInBus.objectId);
+                if (!busData || !busData.source || !busData.destination) {
+                    stopsListEl.innerHTML = '<li class="route-empty">No source or destination has been configured for this bus.</li>';
+                    return;
+                }
+
+                const stopNames = [busData.source];
+                for (let i = 1; i <= 50; i++) {
+                    if (busData[`stop${i}`]) stopNames.push(busData[`stop${i}`]);
+                }
+                stopNames.push(busData.destination);
+
+                const uniqueStopNames = stopNames.filter((name, index) => stopNames.findIndex(value => value.trim().toLowerCase() === name.trim().toLowerCase()) === index);
+                const geocodePromises = uniqueStopNames.map(async name => {
+                    try { return { name, features: await getORSGeocode(name) }; }
+                    catch (error) { console.warn(`Could not locate route stop "${name}":`, error); return { name, features: [] }; }
+                });
+                const geocodedResults = await Promise.all(geocodePromises);
+
+                scheduledStops = geocodedResults.map(({ name, features }) => {
+                    if (features && features.length > 0) {
+                        return { name, coords: features[0].geometry.coordinates, visited: false };
+                    }
+                    return null;
+                }).filter(Boolean);
+
+                const unresolvedStops = geocodedResults.filter(result => !result.features.length).map(result => result.name);
+                if (unresolvedStops.length) {
+                    console.warn('Some route stops could not be found:', unresolvedStops.join(', '));
+                }
+                if (!scheduledStops.length) {
+                    stopsListEl.innerHTML = '<li class="route-empty">Could not locate any route stops. Check the saved city names or mapping service key.</li>';
+                    return;
+                }
+
+                if (scheduledStops.length > 0) {
+                        map.setView([scheduledStops[0].coords[1], scheduledStops[0].coords[0]], 13);
+                }
+                
+                renderStopsList();
+            } catch (error) {
+                console.error("Error fetching stop details:", error);
+                stopsListEl.innerHTML = '<li>Error loading route details. Check API key and stop names.</li>';
+            }
+        }
+
+        async function getORSGeocode(placeName) {
+            const url = `https://api.openrouteservice.org/geocode/search?api_key=${ORS_API_KEY}&text=${encodeURIComponent(placeName)}&boundary.country=IND&size=1`;
+            const response = await fetch(url);
+            if (!response.ok) throw new Error(`Geocoding failed for ${placeName} (${response.status})`);
+            return (await response.json()).features || [];
+        }
+
+        async function getORSRoute(coordinates) {
+            const url = `https://api.openrouteservice.org/v2/directions/driving-car/geojson`;
+            const body = JSON.stringify({ coordinates: coordinates });
+            const response = await fetch(url, {
+                method: 'POST',
+                headers: { 'Authorization': ORS_API_KEY, 'Content-Type': 'application/json' },
+                body: body
+            });
+            if (!response.ok) throw new Error(`Route calculation failed: ${response.statusText}`);
+            return await response.json();
+        }
+
+        // --- REAL-TIME TRACKING ---
+        function startLocationTracking() {
+            if (!navigator.geolocation) {
+                locationInfoEl.innerHTML = `<strong>Location is not supported by your browser.</strong>`;
+                return;
+            }
+            navigator.geolocation.watchPosition(handleLocationUpdate, handleLocationError, { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 });
+        }
+        
+        function handleLocationUpdate(position) {
+            const { latitude, longitude } = position.coords;
+            if (!hasReceivedFirstLocation && scheduledStops.length) {
+                scheduledStops[0].visited = true;
+                hasReceivedFirstLocation = true;
+                renderStopsList();
+            }
+            locationInfoEl.innerHTML = `<strong>Location:</strong> ${latitude.toFixed(4)}, ${longitude.toFixed(4)}`;
+            busMarker.setLatLng([latitude, longitude]);
+            getWeather(latitude, longitude);
+            
+            if (scheduledStops.length > 0 && !isUpdatingRoute) {
+                updateDynamicRoute(latitude, longitude);
+            }
+        }
+
+        function handleLocationError(error) {
+            locationInfoEl.innerHTML = `<strong>Location Error:</strong> ${error.message}`;
+        }
+        
+        // --- DYNAMIC ROUTE LOGIC ---
+        async function updateDynamicRoute(currentLat, currentLon) {
+            isUpdatingRoute = true;
+            try {
+                const remainingStops = scheduledStops.filter(stop => !stop.visited);
+                if (remainingStops.length === 0) {
+                    destinationInfoEl.innerHTML = `<strong>Destination:</strong> ✅ Arrived!`;
+                    etaInfoEl.textContent = 'Route complete!';
+                    upcomingStopInfoEl.textContent = '';
+                    if (routePolyline) map.removeLayer(routePolyline);
+                    isUpdatingRoute = false;
+                    return;
+                }
+                const nextStop = remainingStops[0];
+                const destination = scheduledStops[scheduledStops.length - 1];
+                const straightLineDistanceToNextStop = calculateDistance(currentLat, currentLon, nextStop.coords[1], nextStop.coords[0]);
+                if (straightLineDistanceToNextStop < (ARRIVAL_THRESHOLD_METERS / 1000)) {
+                    nextStop.visited = true;
+                    renderStopsList();
+                    isUpdatingRoute = false;
+                    updateDynamicRoute(currentLat, currentLon); 
+                    return;
+                }
+                const orderedStops = remainingStops.filter(stop => stop !== destination);
+                const waypoints = [[currentLon, currentLat], ...orderedStops.map(stop => stop.coords), destination.coords];
+                const routeData = await getORSRoute(waypoints);
+                if (!routeData.features || !routeData.features.length) throw new Error('Directions service returned no route geometry.');
+                const summary = routeData.features[0].properties.summary;
+                destinationInfoEl.innerHTML = `<strong>Destination:</strong> ${(summary.distance / 1000).toFixed(2)} km away`;
+                etaInfoEl.innerHTML = `<strong>ETA:</strong> ${formatDuration(summary.duration)}`;
+                if (nextStop) {
+                    upcomingStopInfoEl.innerHTML = `Next scheduled stop: <strong>${nextStop.name}</strong>`;
+                } else {
+                    upcomingStopInfoEl.textContent = 'Driving directly to destination...';
+                }
+                if (routePolyline) map.removeLayer(routePolyline);
+                routePolyline = L.geoJSON(routeData, { style: { color: '#4f46e5', weight: 5 } }).addTo(map);
+            } catch (error) {
+                console.error("Failed to update route:", error);
+                upcomingStopInfoEl.textContent = "Could not calculate route.";
+            } finally {
+                isUpdatingRoute = false;
+            }
+        }
+        
+        // --- UI & HELPER FUNCTIONS ---
+        function renderStopsList() {
+            stopsListEl.innerHTML = '';
+            scheduledStops.forEach((stop, index) => {
+                const li = document.createElement('li');
+                li.className = 'p-2 rounded-md transition-colors duration-300';
+                if(stop.visited) {
+                    li.classList.add('bg-green-100', 'font-bold', 'line-through');
+                }
+                let tag = (index === 0) ? ' (Source)' : (index === scheduledStops.length - 1) ? ' (Destination)' : '';
+                li.textContent = `📍 ${stop.name}${tag}`;
+                stopsListEl.appendChild(li);
+            });
+        }
+
+        function calculateDistance(lat1, lon1, lat2, lon2) {
+            const R = 6371; // Radius of the Earth in km
+            const dLat = (lat2 - lat1) * Math.PI / 180;
+            const dLon = (lon2 - lon1) * Math.PI / 180;
+            const a = 0.5 - Math.cos(dLat)/2 + Math.cos(lat1 * Math.PI/180) * Math.cos(lat2 * Math.PI/180) * (1 - Math.cos(dLon))/2;
+            return R * 2 * Math.asin(Math.sqrt(a)); // Distance in km
+        }
+
+        function formatDuration(totalSeconds) {
+            if (isNaN(totalSeconds)) return 'N/A';
+            if (totalSeconds < 60) return `< 1 min`;
+            const hours = Math.floor(totalSeconds / 3600);
+            const minutes = Math.round((totalSeconds % 3600) / 60);
+            let durationString = '';
+            if (hours > 0) durationString += `${hours}h `;
+            if (minutes > 0) durationString += `${minutes}m`;
+            return durationString.trim();
+        }
+        
+        async function getWeather(lat, lon) {
+            try {
+                const url = `https://api.openweathermap.org/data/2.5/weather?lat=${lat}&lon=${lon}&appid=${OPENWEATHER_API_KEY}&units=metric`;
+                const response = await fetch(url);
+                const data = await response.json();
+                if (data.weather) {
+                    weatherInfoEl.innerHTML = `<strong>Weather:</strong> ${data.main.temp}°C, ${data.weather[0].description}`;
+                }
+            } catch (error) {
+                weatherInfoEl.innerHTML = `<strong>Weather:</strong> Could not fetch.`;
+            }
+        }
+
+        // --- CAMERA & IN-BROWSER PEOPLE DETECTION ---
+        async function setupCamera() {
+            try {
+                if (!navigator.mediaDevices?.getUserMedia) {
+                    throw new Error('Camera access requires HTTPS (or localhost) and a browser with camera support.');
+                }
+                const stream = await navigator.mediaDevices.getUserMedia({
+                    audio: false,
+                    video: {
+                        facingMode: { ideal: 'environment' },
+                        width: { ideal: 640 },
+                        height: { ideal: 480 },
+                        frameRate: { ideal: 10, max: 15 }
+                    }
+                });
+                videoEl.srcObject = stream;
+                await videoEl.play();
+                modelStatusEl.textContent = 'Cabin camera ready. Loading the people detector...';
+                if (!window.cocoSsd || !window.tf) {
+                    throw new Error('Could not load TensorFlow.js from the CDN. Check your internet connection and reload.');
+                }
+                crowdModel = await window.cocoSsd.load({ base: 'lite_mobilenet_v2' });
+                cameraStateEl.lastChild.textContent = ' LIVE';
+                cameraStateEl.classList.add('is-live');
+                modelStatusEl.textContent = 'People detector ready. Cabin scan updates every 5 seconds.';
+                await analyzeFrame();
+            } catch (err) {
+                videoEl.srcObject?.getTracks().forEach(track => track.stop());
+                videoEl.srcObject = null;
+                modelStatusEl.textContent = err.message || "Could not start camera or load the people detector.";
+                cameraStateEl.lastChild.textContent = ' OFFLINE';
+                cameraStateEl.classList.remove('is-live');
+                cameraStateEl.classList.add('is-offline');
+                crowdLevelCard.classList.remove('crowd-level-waiting');
+                crowdLevelCard.classList.add('crowd-level-unavailable');
+                crowdLevelEl.textContent = 'Camera unavailable';
+                crowdPercentEl.textContent = 'Allow camera access and reload to start monitoring';
+                clearPersistedCrowdEstimate('unavailable');
+                console.error(err);
+            }
+        }
+
+        async function analyzeFrame() {
+            if (!crowdModel || isAnalyzingFrame || !videoEl.srcObject || videoEl.paused || videoEl.ended || videoEl.readyState < 2) return;
+            isAnalyzingFrame = true;
+            try {
+                modelStatusEl.textContent = "Scanning camera frame...";
+                const predictions = await crowdModel.detect(videoEl);
+                const peopleCount = predictions.filter(item => item.class === 'person' && item.score >= 0.45).length;
+                drawDetectionBoxes(predictions);
+                recentCrowdCounts.push(peopleCount);
+                if (recentCrowdCounts.length > 3) recentCrowdCounts.shift();
+                const orderedCounts = [...recentCrowdCounts].sort((a, b) => a - b);
+                const stableCount = orderedCounts[Math.floor(orderedCounts.length / 2)];
+                updateCrowdLevel(stableCount);
+                lastSuccessfulScanAt = Date.now();
+                crowdStaleReported = false;
+                crowdLevelCard.classList.remove('crowd-level-unavailable');
+                cameraStateEl.lastChild.textContent = ' LIVE';
+                cameraStateEl.classList.remove('is-offline');
+                cameraStateEl.classList.add('is-live');
+                crowdLastScanEl.textContent = `Updated ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+                modelStatusEl.textContent = `Scan complete · ${peopleCount} people detected in this frame.`;
+            } catch (error) {
+                console.error("In-browser people detection failed:", error);
+                modelStatusEl.textContent = `${error.message || 'Camera scan failed.'} Keeping the last successful estimate.`;
+                crowdLastScanEl.textContent = `Scan failed · last success ${crowdLastScanEl.textContent}`;
+            } finally {
+                isAnalyzingFrame = false;
+            }
+        }
+
+        // --- SUPABASE UPDATES ---
+        async function updateSupabase() {
+            try {
+                const position = await new Promise((resolve, reject) => navigator.geolocation.getCurrentPosition(resolve, reject, {enableHighAccuracy: true, timeout: 5000}));
+                const { latitude, longitude } = position.coords;
+                
+                const dataToUpdate = {
+                    objectId: loggedInBus.objectId,
+                    currentLat: latitude,
+                    currentLon: longitude,
+                    weather: weatherInfoEl.innerText.replace('Weather: ', ''),
+                    totalSeats: Number.parseInt(totalSeatsInput.value, 10)
+                };
+                if (!Number.isFinite(dataToUpdate.totalSeats) || dataToUpdate.totalSeats < 1) delete dataToUpdate.totalSeats;
+                const capacity = Number.parseInt(totalSeatsInput.value, 10);
+                if (Number.isFinite(smoothedCrowdCount) && Number.isFinite(capacity) && capacity > 0) {
+                    const occupancy = Math.min(100, Math.round((smoothedCrowdCount / capacity) * 100));
+                    dataToUpdate.visiblePeopleCount = smoothedCrowdCount;
+                    dataToUpdate.crowdLevel = occupancy <= 25 ? 'low' : occupancy <= 55 ? 'moderate' : occupancy <= 80 ? 'high' : 'very_high';
+                }
+                const availableSeats = Number.parseInt(availableSeatsInput.value, 10);
+                if (Number.isFinite(availableSeats)) dataToUpdate.availableSeats = availableSeats;
+
+                await BusAPI.update(loggedInBus.objectId, dataToUpdate);
+                lastUpdateTime = new Date();
+                updateStatusEl.textContent = `Supabase updated at ${lastUpdateTime.toLocaleTimeString()}`;
+            } catch (error) {
+                console.error("Supabase update failed:", error);
+                updateStatusEl.textContent = "Supabase update failed.";
+            }
+        }
+        
+        // --- LOGOUT ---
+        document.getElementById('logout-button').addEventListener('click', (e) => {
+            e.preventDefault();
+            if (videoEl.srcObject) {
+                videoEl.srcObject.getTracks().forEach(track => track.stop());
+            }
+            localStorage.removeItem('loggedInBus');
+            window.location.href = '/';
+        });
+    </script>
+</body>
+
+</html>

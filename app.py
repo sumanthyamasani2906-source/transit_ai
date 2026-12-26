@@ -1,0 +1,447 @@
+# app.py
+# Import necessary modules
+from flask import Flask, render_template, request, jsonify, make_response, session, redirect, url_for
+import base64
+import binascii
+from functools import wraps
+import hmac
+import os
+import re # Import the regular expressions module
+import secrets
+from datetime import timedelta
+from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
+import requests
+from werkzeug.security import check_password_hash, generate_password_hash
+
+# Initialize the Flask application
+app = Flask(__name__)
+app.secret_key = os.getenv("FLASK_SECRET_KEY") or secrets.token_hex(32)
+app.config.update(
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE="Lax",
+    SESSION_COOKIE_SECURE=os.getenv("COOKIE_SECURE", "").lower() in {"1", "true", "yes"},
+    PERMANENT_SESSION_LIFETIME=timedelta(hours=8),
+)
+ADMIN_USERNAME = os.getenv("ADMIN_USERNAME", "admin")
+ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "")
+SUPABASE_URL = os.getenv("SUPABASE_URL", "").rstrip("/")
+SUPABASE_SERVICE_ROLE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "")
+_driver_token_serializer = URLSafeTimedSerializer(app.secret_key, salt="driver-api")
+_person_detector = None
+
+
+@app.context_processor
+def inject_frontend_api_keys():
+    return {
+        "ORS_API_KEY": os.getenv("ORS_API_KEY", ""),
+        "OPENWEATHER_API_KEY": os.getenv("OPENWEATHER_API_KEY", ""),
+    }
+
+BUS_FIELDS = {
+    "busNumber": "bus_number",
+    "numberPlate": "number_plate",
+    "driverName": "driver_name",
+    "driverMobile": "driver_mobile",
+    "currentLat": "current_lat",
+    "currentLon": "current_lon",
+    "availableSeats": "available_seats",
+    "totalSeats": "total_seats",
+    "visiblePeopleCount": "visible_people_count",
+    "crowdLevel": "crowd_level",
+    "weather": "weather",
+    "source": "source",
+    "destination": "destination",
+    "status": "status",
+}
+DRIVER_EDITABLE_FIELDS = {
+    "currentLat", "currentLon", "availableSeats", "totalSeats",
+    "visiblePeopleCount", "crowdLevel", "weather",
+}
+
+
+class SupabaseNotConfigured(Exception):
+    pass
+
+
+class SupabaseRequestError(Exception):
+    pass
+
+
+def _supabase_request(method, *, params=None, payload=None):
+    if not SUPABASE_URL or not SUPABASE_SERVICE_ROLE_KEY:
+        raise SupabaseNotConfigured
+
+    headers = {
+        "apikey": SUPABASE_SERVICE_ROLE_KEY,
+        "Authorization": f"Bearer {SUPABASE_SERVICE_ROLE_KEY}",
+        "Content-Type": "application/json",
+    }
+    if method in {"POST", "PATCH"}:
+        headers["Prefer"] = "return=representation"
+
+    response = requests.request(
+        method,
+        f"{SUPABASE_URL}/rest/v1/buses",
+        headers=headers,
+        params=params,
+        json=payload,
+        timeout=15,
+    )
+    if not response.ok:
+        app.logger.error("Supabase returned HTTP %s: %s", response.status_code, response.text)
+        raise SupabaseRequestError("Supabase rejected the request.")
+    if response.status_code == 204 or not response.content:
+        return []
+    return response.json()
+
+
+def _bus_from_database(row):
+    bus = {api_field: row.get(db_field) for api_field, db_field in BUS_FIELDS.items()}
+    bus.update({
+        "objectId": str(row["id"]),
+        "updated": row.get("updated_at"),
+    })
+    for index, stop in enumerate(row.get("stops") or [], start=1):
+        bus[f"stop{index}"] = stop
+    return bus
+
+
+def _bus_to_database(data, *, creating=False):
+    values = {}
+    for api_field, db_field in BUS_FIELDS.items():
+        if api_field in data:
+            values[db_field] = data[api_field]
+
+    stops = []
+    for index in range(1, 51):
+        stop = data.get(f"stop{index}")
+        if stop:
+            stops.append(str(stop))
+    if stops:
+        values["stops"] = stops
+    if creating:
+        password = data.get("password")
+        if not isinstance(password, str) or not password:
+            raise ValueError("A driver password is required.")
+        values["password_hash"] = generate_password_hash(password)
+    return values
+
+
+def _is_driver_authorized(bus_id):
+    auth_header = request.headers.get("Authorization", "")
+    if not auth_header.startswith("Bearer "):
+        return False
+    try:
+        token = _driver_token_serializer.loads(auth_header[7:], max_age=8 * 60 * 60)
+    except (BadSignature, SignatureExpired):
+        return False
+    return hmac.compare_digest(str(token.get("bus_id", "")), str(bus_id))
+
+
+def _api_error(error):
+    if isinstance(error, SupabaseNotConfigured):
+        return jsonify({"error": "Supabase is not configured. Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY."}), 503
+    if isinstance(error, requests.RequestException):
+        app.logger.exception("Could not reach Supabase")
+        return jsonify({"error": "Could not reach Supabase. Check the server configuration and network."}), 502
+    if isinstance(error, SupabaseRequestError):
+        return jsonify({"error": str(error)}), 502
+    if isinstance(error, ValueError):
+        return jsonify({"error": str(error)}), 400
+    raise error
+
+
+def admin_required(view):
+    @wraps(view)
+    def wrapped_view(*args, **kwargs):
+        if not session.get("is_admin"):
+            return redirect(url_for("index"))
+        return view(*args, **kwargs)
+    return wrapped_view
+
+# --- Translations for the ULTRA-CONCISE SMS message ---
+SMS_TRANSLATIONS = {
+    'en-IN': "Bus {bus_number} | Route: {route} | Seats: {seats} | Wx: {weather} | {link}",
+    'hi-IN': "बस {bus_number} | मार्ग: {route} | सीटें: {seats} | मौसम: {weather} | {link}",
+    'te-IN': "బస్సు {bus_number} | మార్గం: {route} | సీట్లు: {seats} | వాతా: {weather} | {link}",
+    'ta-IN': "பஸ் {bus_number} | வழி: {route} | இடங்கள்: {seats} | வானிலை: {weather} | {link}"
+}
+
+TWILIO_ACCOUNT_SID = os.getenv("TWILIO_ACCOUNT_SID", "")
+TWILIO_AUTH_TOKEN = os.getenv("TWILIO_AUTH_TOKEN", "")
+TWILIO_PHONE_NUMBER = os.getenv("TWILIO_PHONE_NUMBER", "")
+
+twilio_client = None
+
+if TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN and TWILIO_PHONE_NUMBER:
+    try:
+        from twilio.rest import Client
+        twilio_client = Client(TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN)
+        print("Twilio client initialized successfully.")
+    except Exception as e:
+        print(f"Error initializing Twilio client: {e}")
+        twilio_client = None
+else:
+    print("Twilio credentials not provided. SMS functionality will be disabled.")
+
+# --- HTML Page Routes ---
+@app.route('/')
+def index(): return render_template('index.html')
+@app.route('/user')
+def user(): return render_template('user.html')
+@app.route('/admin_dashboard')
+@app.route('/bus')
+@admin_required
+def bus(): return render_template('bus.html')
+@app.route('/add_bus')
+@admin_required
+def add_bus(): return render_template('add_bus.html')
+
+
+@app.route('/admin_login', methods=['POST'])
+def admin_login():
+    data = request.get_json(silent=True) or request.form
+    username = str(data.get('username', '')).strip()
+    password = str(data.get('password', ''))
+    if not ADMIN_PASSWORD:
+        return jsonify({'success': False, 'error': 'Admin access is not configured. Set ADMIN_PASSWORD on the server.'}), 503
+    if hmac.compare_digest(username, ADMIN_USERNAME) and hmac.compare_digest(password, ADMIN_PASSWORD):
+        session.clear()
+        session['is_admin'] = True
+        session.permanent = True
+        return jsonify({'success': True})
+    return jsonify({'success': False, 'error': 'Invalid username or password.'}), 401
+
+
+@app.route('/admin_logout', methods=['POST'])
+def admin_logout():
+    session.clear()
+    return jsonify({'success': True})
+
+
+@app.route('/api/buses', methods=['GET', 'POST'])
+def buses_api():
+    if request.method == 'GET':
+        if not session.get('is_admin'):
+            return jsonify({'error': 'Administrator sign-in is required.'}), 401
+        try:
+            rows = _supabase_request('GET', params={'select': '*', 'order': 'created_at.desc'})
+            return jsonify([_bus_from_database(row) for row in rows])
+        except (SupabaseNotConfigured, SupabaseRequestError, requests.RequestException) as error:
+            return _api_error(error)
+
+    if not session.get('is_admin'):
+        return jsonify({'error': 'Administrator sign-in is required.'}), 401
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'A JSON bus record is required.'}), 400
+    try:
+        values = _bus_to_database(data, creating=True)
+        if not values.get('bus_number'):
+            return jsonify({'error': 'A bus number is required.'}), 400
+        rows = _supabase_request('POST', payload=values)
+        return jsonify(_bus_from_database(rows[0])), 201
+    except (SupabaseNotConfigured, SupabaseRequestError, requests.RequestException, ValueError) as error:
+        return _api_error(error)
+
+
+@app.route('/api/buses/search')
+def search_buses_api():
+    bus_number = request.args.get('busNumber', '').strip()
+    if not bus_number:
+        return jsonify({'error': 'A bus number is required.'}), 400
+    try:
+        rows = _supabase_request(
+            'GET',
+            params={'select': '*', 'bus_number': f'eq.{bus_number}', 'limit': '1'},
+        )
+        return jsonify([_bus_from_database(row) for row in rows])
+    except (SupabaseNotConfigured, SupabaseRequestError, requests.RequestException) as error:
+        return _api_error(error)
+
+
+@app.route('/api/buses/<bus_id>', methods=['GET', 'PATCH'])
+def bus_api(bus_id):
+    if request.method == 'GET':
+        try:
+            rows = _supabase_request('GET', params={'select': '*', 'id': f'eq.{bus_id}', 'limit': '1'})
+            if not rows:
+                return jsonify({'error': 'Bus not found.'}), 404
+            return jsonify(_bus_from_database(rows[0]))
+        except (SupabaseNotConfigured, SupabaseRequestError, requests.RequestException) as error:
+            return _api_error(error)
+
+    is_admin = bool(session.get('is_admin'))
+    is_driver = not is_admin and _is_driver_authorized(bus_id)
+    if not is_admin and not is_driver:
+        return jsonify({'error': 'Sign in as an administrator or this bus driver to update the bus.'}), 401
+
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'A JSON update is required.'}), 400
+    if is_driver:
+        data = {key: value for key, value in data.items() if key in DRIVER_EDITABLE_FIELDS}
+    values = _bus_to_database(data)
+    if not values:
+        return jsonify({'error': 'No editable bus fields were provided.'}), 400
+    try:
+        rows = _supabase_request(
+            'PATCH',
+            params={'id': f'eq.{bus_id}', 'select': '*'},
+            payload=values,
+        )
+        if not rows:
+            return jsonify({'error': 'Bus not found.'}), 404
+        return jsonify(_bus_from_database(rows[0]))
+    except (SupabaseNotConfigured, SupabaseRequestError, requests.RequestException) as error:
+        return _api_error(error)
+
+
+@app.route('/api/driver_login', methods=['POST'])
+def driver_login_api():
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'A JSON sign-in request is required.'}), 400
+    bus_number = str(data.get('busNumber', '')).strip()
+    password = data.get('password')
+    if not bus_number or not isinstance(password, str) or not password:
+        return jsonify({'error': 'Bus number and driver password are required.'}), 400
+
+    try:
+        rows = _supabase_request(
+            'GET',
+            params={'select': '*', 'bus_number': f'eq.{bus_number}', 'limit': '1'},
+        )
+        if not rows or not check_password_hash(rows[0].get('password_hash', ''), password):
+            return jsonify({'error': 'Bus number or password is incorrect.'}), 401
+        row = rows[0]
+        if row.get('status') != 'active':
+            return jsonify({'error': 'This bus is not active. Contact an administrator.'}), 403
+        token = _driver_token_serializer.dumps({'bus_id': str(row['id'])})
+        return jsonify({'bus': _bus_from_database(row), 'driverToken': token})
+    except (SupabaseNotConfigured, SupabaseRequestError, requests.RequestException) as error:
+        return _api_error(error)
+
+
+@app.route('/driver_dashboard')
+def driver_dashboard():
+    # Avoid serving a cached dashboard that still uses the retired data provider.
+    response = make_response(render_template('driver_dashboard.html'))
+    response.headers['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
+    response.headers['Pragma'] = 'no-cache'
+    return response
+
+
+# --- API Endpoints ---
+@app.route('/detect_crowd', methods=['POST'])
+def detect_crowd():
+    """Compatibility endpoint for cached dashboards; detects full-body people with OpenCV HOG."""
+    global _person_detector
+
+    data = request.get_json(silent=True)
+    image_data = data.get('image') if isinstance(data, dict) else None
+    if not isinstance(image_data, str) or ',' not in image_data:
+        return jsonify({'error': 'A base64 camera image is required.'}), 400
+
+    try:
+        encoded_image = image_data.split(',', 1)[1]
+        image_bytes = base64.b64decode(encoded_image, validate=True)
+        import cv2
+        import numpy as np
+
+        image_array = np.frombuffer(image_bytes, dtype=np.uint8)
+        frame = cv2.imdecode(image_array, cv2.IMREAD_COLOR)
+        if frame is None:
+            return jsonify({'error': 'The camera image could not be decoded.'}), 400
+
+        # Limit processing cost for large webcam frames.
+        height, width = frame.shape[:2]
+        scale = min(1.0, 640 / max(height, width))
+        if scale < 1.0:
+            frame = cv2.resize(frame, (int(width * scale), int(height * scale)))
+
+        if _person_detector is None:
+            _person_detector = cv2.HOGDescriptor()
+            _person_detector.setSVMDetector(cv2.HOGDescriptor_getDefaultPeopleDetector())
+
+        boxes, weights = _person_detector.detectMultiScale(
+            frame, winStride=(8, 8), padding=(8, 8), scale=1.05
+        )
+        if len(boxes) == 0:
+            count = 0
+        else:
+            scores = [float(score) for score in weights]
+            kept = cv2.dnn.NMSBoxes(boxes.tolist(), scores, score_threshold=0.0, nms_threshold=0.4)
+            count = len(kept)
+        return jsonify({'crowd_count': count, 'detector': 'opencv-hog'})
+    except (ValueError, binascii.Error):
+        return jsonify({'error': 'The camera image is not valid base64 data.'}), 400
+    except ImportError:
+        return jsonify({'error': 'OpenCV is not installed. Run: pip install -r requirements.txt'}), 503
+    except Exception as e:
+        app.logger.exception('Legacy camera person detection failed')
+        return jsonify({'error': f'Person detection failed: {e}'}), 500
+
+@app.route('/send_sms', methods=['POST'])
+def send_sms():
+    if not twilio_client:
+        return jsonify({'success': False, 'error': 'Twilio service is not configured on the server.'}), 500
+
+    data = request.get_json()
+    if not isinstance(data, dict):
+        return jsonify({'success': False, 'error': 'A JSON request body is required.'}), 400
+    phone_number = data.get('phone_number')
+    bus_details = data.get('bus_details')
+    language = data.get('language', 'en-IN') # Get language, default to English
+
+    if not phone_number or not isinstance(bus_details, dict):
+        return jsonify({'success': False, 'error': 'Missing phone number or bus details.'}), 400
+
+    try:
+        # Sanitize weather data to remove Unicode characters
+        weather_str = str(bus_details.get('weather', 'N/A'))
+        match = re.search(r'[\d.]+', weather_str)
+        sanitized_weather = match.group(0) + 'c' if match else 'N/A'
+
+        # --- CORRECTED LIVE LOCATION LINK ---
+        lat = bus_details.get('lat')
+        lon = bus_details.get('lon')
+        maps_link = f"https://maps.google.com/?q={lat},{lon}" if lat is not None and lon is not None else "Not available"
+
+        # Get the correct message template based on language
+        message_template = SMS_TRANSLATIONS.get(language, SMS_TRANSLATIONS['en-IN'])
+        
+        # Format the message using the chosen template
+        message_body = message_template.format(
+            bus_number=bus_details.get('busNumber', 'N/A'),
+            route=bus_details.get('route', 'N/A'),
+            seats=bus_details.get('availableSeats', 'N/A'),
+            weather=sanitized_weather,
+            link=maps_link
+        )
+
+        message = twilio_client.messages.create(
+            body=message_body,
+            from_=TWILIO_PHONE_NUMBER,
+            to=phone_number
+        )
+        
+        print(f"SMS sent successfully to {phone_number} in {language}, SID: {message.sid}")
+        return jsonify({'success': True, 'message': 'SMS sent successfully!'})
+
+    except Exception as e:
+        print(f"Error sending SMS: {e}")
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+
+if __name__ == '__main__':
+
+    app.run(
+        host='0.0.0.0',
+        port=int(os.environ.get('PORT', 5000)),
+        debug=os.environ.get('FLASK_DEBUG', '').lower() in {'1', 'true', 'yes'},
+    )
+
+
+
+

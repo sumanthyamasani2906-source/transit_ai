@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>TransitFlow — Live Bus Network</title>
+    <!-- Tailwind CSS for styling -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+        }
+        /* Style for the modal backdrop */
+        .modal-backdrop {
+            transition: opacity 0.3s ease;
+        }
+        /* Style for the modal panel */
+        .modal-panel {
+            transition: transform 0.3s ease;
+        }
+    </style>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/transit-ui.css') }}">
+</head>
+<body class="transit-landing">
+    <header class="landing-nav">
+        <a class="landing-brand" href="/" aria-label="TransitFlow home">
+            <span class="brand-mark">🚌</span>
+            <span><span class="brand-name">TRANSITFLOW</span><span class="brand-caption">Smart city mobility</span></span>
+        </a>
+        <div class="nav-actions">
+            <div class="nav-status"><span class="status-dot"></span><span id="network-status-text">Live network ready</span></div>
+            <label class="language-picker" for="language-select">
+                <span aria-hidden="true">🌐</span>
+                <select id="language-select" aria-label="Choose language">
+                    <option value="en-IN">English</option>
+                    <option value="hi-IN">Hindi</option>
+                    <option value="te-IN">Telugu</option>
+                    <option value="ta-IN">Tamil</option>
+                </select>
+            </label>
+        </div>
+    </header>
+
+    <main class="landing-shell">
+        <section class="landing-copy">
+            <div class="landing-kicker">Choose your portal</div>
+            <h1>One network.<br><span>Your dashboard.</span></h1>
+            <p>Go straight to the tools for your role. Passenger, administrator, and driver dashboards each have a dedicated workspace.</p>
+            <div class="landing-actions">
+                <a href="/user" class="landing-role portal-user">
+                    <span class="role-icon">📍</span>
+                    <span><strong class="role-title">Passenger dashboard</strong><small class="role-description">Find buses, routes, arrivals & live locations</small></span>
+                    <span class="portal-arrow" aria-hidden="true">→</span>
+                </a>
+                <button id="admin-login-button" type="button" class="landing-role portal-admin">
+                    <span class="role-icon">🛠️</span>
+                    <span><strong class="role-title">Administrator portal</strong><small class="role-description">Manage fleet, routes, drivers & service status</small></span>
+                    <span class="portal-arrow" aria-hidden="true">→</span>
+                </button>
+                <button id="driver-login-button" type="button" class="landing-role portal-driver">
+                    <span class="role-icon">🧭</span>
+                    <span><strong class="role-title">Driver portal</strong><small class="role-description">Sign in to live route, location & crowd tools</small></span>
+                    <span class="portal-arrow" aria-hidden="true">→</span>
+                </button>
+            </div>
+            <div class="landing-footnote"><span>✦</span> Separate workspaces · Role-specific entry · Live transit</div>
+        </section>
+
+        <section class="landing-art" aria-label="Transit imagery and live network highlights">
+            <div class="landing-art-frame"></div>
+            <div class="route-chip"><span class="route-chip-icon">🚌</span><span><strong>City routes, live</strong><small>Tracking your next connection</small></span></div>
+            <div class="landing-stat"><span class="landing-stat-icon">⌁</span><span><strong>Moving together</strong><small>Every stop brings you closer</small></span></div>
+        </section>
+    </main>
+
+    <!-- Login Modal -->
+    <div id="login-modal" role="dialog" aria-modal="true" aria-labelledby="admin-modal-title" class="fixed inset-0 bg-gray-900 bg-opacity-50 flex items-center justify-center p-4 hidden modal-backdrop">
+        <div class="bg-white rounded-lg shadow-2xl p-8 w-full max-w-md modal-panel transform scale-95">
+            <div class="flex justify-between items-center mb-6">
+                <h2 id="admin-modal-title" class="text-2xl font-bold text-gray-800">Admin Login</h2>
+                <button id="close-modal-button" class="text-gray-500 hover:text-gray-800 text-3xl">&times;</button>
+            </div>
+            <!-- Login form -->
+            <form id="login-form">
+                <div class="mb-4">
+                    <label for="username" class="block text-gray-700 text-sm font-bold mb-2">Username</label>
+                    <input type="text" id="username" name="username" class="shadow appearance-none border rounded-lg w-full py-3 px-4 text-gray-700 leading-tight focus:outline-none focus:ring-2 focus:ring-blue-500" required>
+                </div>
+                <div class="mb-6">
+                    <label for="password" class="block text-gray-700 text-sm font-bold mb-2">Password</label>
+                    <input type="password" id="password" name="password" class="shadow appearance-none border rounded-lg w-full py-3 px-4 text-gray-700 mb-3 leading-tight focus:outline-none focus:ring-2 focus:ring-blue-500" required>
+                </div>
+                <!-- Error message placeholder -->
+                <p id="error-message" class="text-red-500 text-xs italic mb-4 h-4"></p>
+                <div class="flex items-center justify-end">
+                    <button type="submit" class="bg-blue-600 hover:bg-blue-700 text-white font-bold py-2 px-6 rounded-lg focus:outline-none focus:shadow-outline transition-colors duration-300">
+                        Log In
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <div id="driver-login-modal" role="dialog" aria-modal="true" aria-labelledby="driver-modal-title" class="fixed inset-0 bg-gray-900 bg-opacity-50 flex items-center justify-center p-4 hidden modal-backdrop">
+        <div class="bg-white rounded-lg shadow-2xl p-8 w-full max-w-md modal-panel transform scale-95">
+            <div class="flex justify-between items-center mb-6">
+                <div><p class="portal-modal-kicker">DRIVER PORTAL</p><h2 id="driver-modal-title" class="text-2xl font-bold text-gray-800">Sign in to your bus</h2></div>
+                <button id="close-driver-modal-button" type="button" class="text-gray-500 hover:text-gray-800 text-3xl" aria-label="Close">&times;</button>
+            </div>
+            <form id="driver-portal-form">
+                <div class="mb-4">
+                    <label for="driver-bus-number" class="block text-gray-700 text-sm font-bold mb-2">Bus number</label>
+                    <input type="text" id="driver-bus-number" autocomplete="username" placeholder="Enter your assigned bus number" class="shadow appearance-none border rounded-lg w-full py-3 px-4 text-gray-700" required>
+                </div>
+                <div class="mb-4">
+                    <label for="driver-password" class="block text-gray-700 text-sm font-bold mb-2">Driver password</label>
+                    <input type="password" id="driver-password" autocomplete="current-password" placeholder="Enter your driver password" class="shadow appearance-none border rounded-lg w-full py-3 px-4 text-gray-700" required>
+                </div>
+                <p id="driver-error-message" class="text-red-500 text-sm mb-4" role="status" aria-live="polite"></p>
+                <button id="driver-submit-button" type="submit" class="portal-submit-button w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 px-6 rounded-lg">Continue to driver dashboard</button>
+            </form>
+        </div>
+    </div>
+
+    <script src="{{ url_for('static', filename='js/bus-api.js') }}"></script>
+    <script>
+        const adminModal = document.getElementById('login-modal');
+        const driverModal = document.getElementById('driver-login-modal');
+        const loginForm = document.getElementById('login-form');
+        const errorMessage = document.getElementById('error-message');
+        const driverForm = document.getElementById('driver-portal-form');
+        const driverErrorMessage = document.getElementById('driver-error-message');
+        const driverSubmitButton = document.getElementById('driver-submit-button');
+        const languageSelect = document.getElementById('language-select');
+
+        const landingTranslations = {
+            'en-IN': {
+                status: 'Live network ready',
+                kicker: 'Choose your portal',
+                heading: 'One network.',
+                dashboard: 'Your dashboard.',
+                intro: 'Go straight to the tools for your role. Passenger, administrator, and driver dashboards each have a dedicated workspace.',
+                passengerTitle: 'Passenger dashboard',
+                passengerDescription: 'Find buses, routes, arrivals & live locations',
+                adminTitle: 'Administrator portal',
+                adminDescription: 'Manage fleet, routes, drivers & service status',
+                driverTitle: 'Driver portal',
+                driverDescription: 'Sign in to live route, location & crowd tools',
+                footnote: 'Separate workspaces · Role-specific entry · Live transit',
+                routeTitle: 'City routes, live',
+                routeDescription: 'Tracking your next connection',
+                movingTitle: 'Moving together',
+                movingDescription: 'Every stop brings you closer'
+            },
+            'hi-IN': {
+                status: 'लाइव नेटवर्क तैयार',
+                kicker: 'अपना पोर्टल चुनें',
+                heading: 'एक नेटवर्क.',
+                dashboard: 'आपका डैशबोर्ड.',
+                intro: 'अपनी भूमिका के अनुसार सीधे टूल पर जाएं। यात्री, प्रशासक और चालक डैशबोर्ड के लिए अलग कार्यक्षेत्र उपलब्ध है।',
+                passengerTitle: 'यात्री डैशबोर्ड',
+                passengerDescription: 'बसें, मार्ग, आगमन और लाइव लोकेशन खोजें',
+                adminTitle: 'प्रशासक पोर्टल',
+                adminDescription: 'बेड़ा, मार्ग, चालक और सेवा स्थिति प्रबंधित करें',
+                driverTitle: 'चालक पोर्टल',
+                driverDescription: 'लाइव मार्ग, लोकेशन और भीड़ टूल में प्रवेश करें',
+                footnote: 'अलग कार्यक्षेत्र · भूमिका अनुसार प्रवेश · लाइव ट्रांजिट',
+                routeTitle: 'शहर के लाइव मार्ग',
+                routeDescription: 'आपकी अगली कनेक्शन की जानकारी',
+                movingTitle: 'साथ आगे बढ़ें',
+                movingDescription: 'हर रुकावट आपको करीब लाती है'
+            },
+            'te-IN': {
+                status: 'లైవ్ నెట్‌వర్క్ సిద్ధం',
+                kicker: 'మీ పోర్టల్‌ను ఎంచుకోండి',
+                heading: 'ఒక నెట్‌వర్క్.',
+                dashboard: 'మీ డాష్‌బోర్డ్.',
+                intro: 'మీ పాత్రకు సరిపోయే టూల్స్‌ను నేరుగా తెరవండి. ప్రయాణికులు, నిర్వాహకులు మరియు డ్రైవర్లకు ప్రత్యేక వర్క్‌స్పేస్ ఉంది.',
+                passengerTitle: 'ప్రయాణికుల డాష్‌బోర్డ్',
+                passengerDescription: 'బస్సులు, మార్గాలు, రాకలు & లైవ్ లొకేషన్ చూడండి',
+                adminTitle: 'నిర్వాహకుల పోర్టల్',
+                adminDescription: 'ఫ్లీట్, మార్గాలు, డ్రైవర్లు & సేవా స్థితిని నిర్వహించండి',
+                driverTitle: 'డ్రైవర్ పోర్టల్',
+                driverDescription: 'లైవ్ మార్గం, లొకేషన్ & క్రౌడ్ టూల్స్‌లో ప్రవేశించండి',
+                footnote: 'ప్రత్యేక వర్క్‌స్పేస్ · పాత్రకు అనుగుణంగా ప్రవేశం · లైవ్ ట్రాన్సిట్',
+                routeTitle: 'నగర మార్గాలు, లైవ్',
+                routeDescription: 'మీ తదుపరి కనెక్షన్‌ను ట్రాక్ చేస్తోంది',
+                movingTitle: 'కలిసి ముందుకు',
+                movingDescription: 'ప్రతి స్టాప్ మిమ్మల్ని మరింత చేరుస్తుంది'
+            },
+            'ta-IN': {
+                status: 'நேரடி நெட்வொர்க் தயார்',
+                kicker: 'உங்கள் போர்ட்டலைத் தேர்வு செய்யவும்',
+                heading: 'ஒரே நெட்வொர்க்.',
+                dashboard: 'உங்கள் டாஷ்போர்டு.',
+                intro: 'உங்கள் பணிக்கான கருவிகளை நேரடியாகத் திறக்கலாம். பயணி, நிர்வாகி மற்றும் ஓட்டுநர் டாஷ்போர்டுக்கு தனித்தனி பணியிடம் உள்ளது.',
+                passengerTitle: 'பயணி டாஷ்போர்டு',
+                passengerDescription: 'பேருந்துகள், வழிகள், வருகைகள் & நேரடி இருப்பிடம்',
+                adminTitle: 'நிர்வாகி போர்டல்',
+                adminDescription: 'ஓட்டுவண்டி, வழிகள், ஓட்டுநர்கள் & சேவை நிலை',
+                driverTitle: 'ஓட்டுநர் போர்டல்',
+                driverDescription: 'நேரடி வழி, இருப்பிடம் & கூட்ட நரம்புகளைப் பயன்படுத்தவும்',
+                footnote: 'தனித்தனி பணியிடம் · பங்கு அடிப்படையிலான நுழைவு · நேரடி போக்குவரத்து',
+                routeTitle: 'நகர வழிகள், நேரடி',
+                routeDescription: 'அடுத்த இணைப்பைத் கண்காணிக்கிறது',
+                movingTitle: 'ஒன்றாக நகர்வோம்',
+                movingDescription: 'ஒவ்வொரு நிறுத்தமும் உங்களை அருகில் கொண்டுசெல்கிறது'
+            }
+        };
+
+        function applyLandingLanguage(language) {
+            const text = landingTranslations[language] || landingTranslations['en-IN'];
+            document.documentElement.lang = language.slice(0, 2);
+            document.getElementById('network-status-text').textContent = text.status;
+            document.querySelector('.landing-kicker').textContent = text.kicker;
+            const heading = document.querySelector('.landing-copy h1');
+            heading.innerHTML = `${text.heading}<br><span>${text.dashboard}</span>`;
+            document.querySelector('.landing-copy > p').textContent = text.intro;
+            document.querySelector('.portal-user .role-title').textContent = text.passengerTitle;
+            document.querySelector('.portal-user .role-description').textContent = text.passengerDescription;
+            document.querySelector('.portal-admin .role-title').textContent = text.adminTitle;
+            document.querySelector('.portal-admin .role-description').textContent = text.adminDescription;
+            document.querySelector('.portal-driver .role-title').textContent = text.driverTitle;
+            document.querySelector('.portal-driver .role-description').textContent = text.driverDescription;
+            document.querySelector('.landing-footnote').innerHTML = `<span>✦</span> ${text.footnote}`;
+            document.querySelector('.route-chip strong').textContent = text.routeTitle;
+            document.querySelector('.route-chip small').textContent = text.routeDescription;
+            document.querySelector('.landing-stat strong').textContent = text.movingTitle;
+            document.querySelector('.landing-stat small').textContent = text.movingDescription;
+        }
+
+        const savedLanguage = localStorage.getItem('transitLanguage');
+        if (savedLanguage && landingTranslations[savedLanguage]) languageSelect.value = savedLanguage;
+        applyLandingLanguage(languageSelect.value);
+        languageSelect.addEventListener('change', () => {
+            const language = languageSelect.value;
+            localStorage.setItem('transitLanguage', language);
+            applyLandingLanguage(language);
+        });
+
+        function showModal(modal) {
+            modal.classList.remove('hidden');
+            setTimeout(() => {
+                modal.classList.add('opacity-100');
+                modal.querySelector('.modal-panel').classList.remove('scale-95');
+                modal.querySelector('.modal-panel').classList.add('scale-100');
+                modal.querySelector('input')?.focus();
+            }, 10);
+        }
+
+        function hideModal(modal) {
+            modal.querySelector('.modal-panel').classList.add('scale-95');
+            modal.classList.remove('opacity-100');
+            setTimeout(() => {
+                modal.classList.add('hidden');
+            }, 300);
+        }
+
+        document.getElementById('admin-login-button').addEventListener('click', () => showModal(adminModal));
+        document.getElementById('driver-login-button').addEventListener('click', () => showModal(driverModal));
+        document.getElementById('close-modal-button').addEventListener('click', () => hideModal(adminModal));
+        document.getElementById('close-driver-modal-button').addEventListener('click', () => hideModal(driverModal));
+        [adminModal, driverModal].forEach(modal => modal.addEventListener('click', event => {
+            if (event.target === modal) hideModal(modal);
+        }));
+        document.addEventListener('keydown', event => {
+            if (event.key === 'Escape') {
+                [adminModal, driverModal].forEach(modal => {
+                    if (!modal.classList.contains('hidden')) hideModal(modal);
+                });
+            }
+        });
+
+        loginForm.addEventListener('submit', async (event) => {
+            event.preventDefault();
+            const username = document.getElementById('username').value.trim();
+            const password = document.getElementById('password').value;
+            const submitButton = loginForm.querySelector('button[type="submit"]');
+            submitButton.disabled = true;
+            submitButton.textContent = 'Checking…';
+            errorMessage.textContent = '';
+            try {
+                const response = await fetch('/admin_login', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ username, password })
+                });
+                const result = await response.json();
+                if (!response.ok || !result.success) throw new Error(result.error || 'Admin sign-in failed.');
+                window.location.href = '/admin_dashboard';
+            } catch (error) {
+                errorMessage.textContent = error.message || 'Could not reach the sign-in service. Try again.';
+            } finally {
+                submitButton.disabled = false;
+                submitButton.textContent = 'Log In';
+            }
+        });
+
+        driverForm.addEventListener('submit', async event => {
+            event.preventDefault();
+            const busNumber = document.getElementById('driver-bus-number').value.trim();
+            const password = document.getElementById('driver-password').value;
+            driverErrorMessage.textContent = '';
+            driverSubmitButton.disabled = true;
+            driverSubmitButton.textContent = 'Checking bus details…';
+
+            try {
+                const result = await BusAPI.driverLogin(busNumber, password);
+                localStorage.setItem('loggedInBus', JSON.stringify({
+                    ...result.bus,
+                    driverToken: result.driverToken
+                }));
+                window.location.href = '/driver_dashboard';
+            } catch (error) {
+                console.error('Driver portal sign-in failed:', error);
+                driverErrorMessage.textContent = error.message || 'Could not verify the bus. Check your connection and try again.';
+            } finally {
+                driverSubmitButton.disabled = false;
+                driverSubmitButton.textContent = 'Continue to driver dashboard';
+            }
+        });
+    </script>
+</body>
+</html>
