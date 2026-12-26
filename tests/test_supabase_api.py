@@ -11,14 +11,91 @@ class SupabaseApiTests(unittest.TestCase):
         self.original_url = transit_app.SUPABASE_URL
         self.original_key = transit_app.SUPABASE_SERVICE_ROLE_KEY
         self.original_anon_key = transit_app.SUPABASE_ANON_KEY
+        self.original_admin_emails = transit_app.ADMIN_EMAILS
         transit_app.SUPABASE_URL = "https://example.supabase.co"
         transit_app.SUPABASE_SERVICE_ROLE_KEY = "test-service-key"
         transit_app.SUPABASE_ANON_KEY = "test-anon-key"
+        transit_app.ADMIN_EMAILS = {"admin@example.com"}
 
     def tearDown(self):
         transit_app.SUPABASE_URL = self.original_url
         transit_app.SUPABASE_SERVICE_ROLE_KEY = self.original_key
         transit_app.SUPABASE_ANON_KEY = self.original_anon_key
+        transit_app.ADMIN_EMAILS = self.original_admin_emails
+
+    def test_landing_page_uses_transitai_brand_without_removed_intro(self):
+        response = self.client.get("/")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b"TRANSITAI", response.data)
+        self.assertNotIn(b"TransitFlow", response.data)
+        self.assertNotIn(b"Go straight to the tools", response.data)
+
+    def test_admin_registration_is_limited_to_allowlisted_emails(self):
+        with patch.object(transit_app, "_supabase_auth_request") as auth_request:
+            response = self.client.post(
+                "/api/admin/register",
+                json={
+                    "email": "other@example.com",
+                    "password": "a-secure-password",
+                    "passwordConfirmation": "a-secure-password",
+                },
+            )
+
+        self.assertEqual(response.status_code, 403)
+        auth_request.assert_not_called()
+
+    def test_allowlisted_admin_can_register_and_start_admin_session(self):
+        auth_response = Mock(
+            status_code=200,
+            json=Mock(return_value={
+                "access_token": "private-admin-token",
+                "user": {"id": "admin-id", "email": "admin@example.com"},
+            }),
+        )
+        with patch.object(transit_app, "_supabase_auth_request", return_value=auth_response) as auth_request:
+            response = self.client.post(
+                "/api/admin/register",
+                json={
+                    "email": "ADMIN@example.com",
+                    "password": "a-secure-password",
+                    "passwordConfirmation": "a-secure-password",
+                },
+            )
+            protected_response = self.client.get("/admin_dashboard")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_json(), {"success": True, "authenticated": True})
+        self.assertNotIn(b"private-admin-token", response.data)
+        self.assertEqual(auth_request.call_args.args[0], "signup")
+        self.assertEqual(protected_response.status_code, 200)
+
+    def test_admin_login_requires_allowlisted_email_and_valid_supabase_auth(self):
+        with patch.object(transit_app, "_supabase_auth_request") as auth_request:
+            denied = self.client.post(
+                "/admin_login",
+                json={"email": "other@example.com", "password": "a-secure-password"},
+            )
+        self.assertEqual(denied.status_code, 403)
+        auth_request.assert_not_called()
+
+        auth_response = Mock(
+            status_code=200,
+            json=Mock(return_value={
+                "access_token": "private-admin-token",
+                "user": {"id": "admin-id", "email": "admin@example.com"},
+            }),
+        )
+        with patch.object(transit_app, "_supabase_auth_request", return_value=auth_response) as auth_request:
+            response = self.client.post(
+                "/admin_login",
+                json={"email": "admin@example.com", "password": "a-secure-password"},
+            )
+            protected_response = self.client.get("/admin_dashboard")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn(b"private-admin-token", response.data)
+        self.assertEqual(auth_request.call_args.args[0], "token?grant_type=password")
+        self.assertEqual(protected_response.status_code, 200)
 
     def test_passenger_portal_requires_a_session(self):
         response = self.client.get("/user")

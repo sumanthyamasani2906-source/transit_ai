@@ -54,16 +54,9 @@ AI-Smart-Bus is an intelligent web-based transportation system designed to enhan
    ```
 5. Open your browser and go to `http://127.0.0.1:5000/` or use the deployed link.
 
-### Admin portal configuration
+### Administrator accounts
 
-Admin pages are protected by a Flask session. Configure these environment variables before signing in:
-
-* `ADMIN_USERNAME` – administrator login name (defaults to `admin`).
-* `ADMIN_PASSWORD` – required administrator password. Admin login is disabled if this is unset.
-* `FLASK_SECRET_KEY` – long random secret used to sign session cookies; keep it private and stable across restarts.
-* `COOKIE_SECURE` – set to `true` when deployed over HTTPS (for example, on Render).
-
-Set these values in the hosting provider's environment/secrets settings, not in source files. After changing them, restart the app. The administrator portal is available at `/admin_dashboard` (the older `/bus` URL remains available after login).
+The administrator portal uses Supabase email/password authentication. Only addresses listed in the comma-separated `ADMIN_EMAILS` environment variable can register or sign in as admins; it defaults to `yanamalaphanindrareddy@gmail.com`. Keep this list limited to trusted administrators. Set a stable, private `FLASK_SECRET_KEY` and set `COOKIE_SECURE=true` when deployed over HTTPS. The administrator portal is available at `/admin_dashboard` (the older `/bus` URL remains available after login).
 
 ### Supabase setup
 
@@ -71,7 +64,7 @@ Bus records and live bus updates are stored in Supabase. Create a Supabase proje
 
 * `SUPABASE_URL` – the project URL.
 * `SUPABASE_SERVICE_ROLE_KEY` – the project service-role key. Keep it private; never add it to browser code or commit it.
-* `SUPABASE_ANON_KEY` – the project's anon or publishable API key, used by Flask to call Supabase Auth for passenger accounts.
+* `SUPABASE_ANON_KEY` – the project's anon or publishable API key, used by Flask for passenger and administrator authentication.
 * `ORS_API_KEY` – OpenRouteService key used by route and stop lookups.
 * `OPENWEATHER_API_KEY` – OpenWeather key used by the driver dashboard.
 
@@ -79,7 +72,7 @@ Set the required values in your local environment and in the Render service's en
 
 ### Passenger accounts
 
-The `/user` passenger portal requires an account. Passengers can register and sign in with email and password using Supabase Auth. Configure the Supabase email provider and set `SUPABASE_ANON_KEY` in Render; if email confirmation is enabled, passengers must confirm their address before signing in. Also set a stable `FLASK_SECRET_KEY` in Render so passenger sessions remain valid across app restarts.
+The `/user` passenger portal requires an account. Passengers can register and sign in with email and password using Supabase Auth. Configure the Supabase email provider and set `SUPABASE_ANON_KEY` in Render; if email confirmation is enabled, passengers must confirm their address before signing in. Set a stable `FLASK_SECRET_KEY` in Render so sessions remain valid across app restarts.
 
 ## Usage
 

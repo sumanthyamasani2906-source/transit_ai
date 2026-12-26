@@ -157,7 +157,7 @@ body:not(.transit-landing) .leaflet-container { font-family: 'DM Sans', sans-ser
     background:
         linear-gradient(90deg, rgba(5, 21, 39, 0.97) 0%, rgba(5, 21, 39, 0.9) 38%, rgba(5, 21, 39, 0.24) 100%),
         linear-gradient(0deg, rgba(5, 21, 39, 0.75), transparent 55%),
-        url('https://images.unsplash.com/photo-1570125909232-eb263c188f7e?auto=format&fit=crop&w=2200&q=90') center / cover no-repeat;
+        url('https://images.unsplash.com/photo-1544620347-c4fd4a3d5957?auto=format&fit=crop&w=2200&q=90') center / cover no-repeat;
     transform: scale(1.02);
     animation: hero-image-zoom 18s ease-in-out infinite alternate;
 }

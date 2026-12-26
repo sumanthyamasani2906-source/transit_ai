@@ -22,8 +22,11 @@ app.config.update(
     SESSION_COOKIE_SECURE=os.getenv("COOKIE_SECURE", "").lower() in {"1", "true", "yes"},
     PERMANENT_SESSION_LIFETIME=timedelta(hours=8),
 )
-ADMIN_USERNAME = os.getenv("ADMIN_USERNAME", "admin")
-ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "")
+ADMIN_EMAILS = {
+    email.strip().lower()
+    for email in os.getenv("ADMIN_EMAILS", "yanamalaphanindrareddy@gmail.com").split(",")
+    if email.strip()
+}
 SUPABASE_URL = os.getenv("SUPABASE_URL", "").rstrip("/")
 SUPABASE_SERVICE_ROLE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "")
 SUPABASE_ANON_KEY = os.getenv("SUPABASE_ANON_KEY", "")
@@ -178,6 +181,14 @@ def admin_required(view):
             return redirect(url_for("index"))
         return view(*args, **kwargs)
     return wrapped_view
+
+
+def _start_admin_session(user_data, fallback_email):
+    session.clear()
+    session['is_admin'] = True
+    session['admin_email'] = user_data.get('email', fallback_email)
+    session.permanent = True
+
 
 # --- Translations for the ULTRA-CONCISE SMS message ---
 SMS_TRANSLATIONS = {
@@ -341,19 +352,110 @@ def passenger_logout_api():
     return jsonify({'success': True})
 
 
+@app.route('/api/admin/register', methods=['POST'])
+def admin_register_api():
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'A JSON registration request is required.'}), 400
+
+    email = data.get('email')
+    password = data.get('password')
+    password_confirmation = data.get('passwordConfirmation')
+    if not isinstance(email, str) or not isinstance(password, str):
+        return jsonify({'error': 'Email and password are required.'}), 400
+
+    email = email.strip().lower()
+    if email not in ADMIN_EMAILS:
+        return jsonify({'error': 'This email address is not approved for administrator registration.'}), 403
+    if len(password) < 8 or len(password) > 128:
+        return jsonify({'error': 'Password must be between 8 and 128 characters.'}), 400
+    if password_confirmation != password:
+        return jsonify({'error': 'Passwords do not match.'}), 400
+
+    try:
+        response = _supabase_auth_request('signup', {'email': email, 'password': password})
+    except SupabaseAuthNotConfigured:
+        return jsonify({'error': 'Admin sign-in is not configured. Set SUPABASE_URL and SUPABASE_ANON_KEY.'}), 503
+    except requests.RequestException:
+        app.logger.exception("Could not reach Supabase Auth")
+        return jsonify({'error': 'Could not reach the sign-in service. Please try again.'}), 502
+
+    if response.status_code not in {200, 201}:
+        if response.status_code in {400, 422}:
+            return jsonify({'error': 'Could not create the account. Check the email and password, or sign in if you already registered.'}), 400
+        if response.status_code == 429:
+            return jsonify({'error': 'Too many sign-up attempts. Please wait and try again.'}), 429
+        app.logger.error("Supabase Auth admin sign-up returned HTTP %s", response.status_code)
+        return jsonify({'error': 'The sign-in service could not create the account.'}), 502
+
+    try:
+        result = response.json()
+    except ValueError:
+        app.logger.error("Supabase Auth returned invalid admin sign-up JSON")
+        return jsonify({'error': 'The sign-in service returned an invalid response.'}), 502
+
+    if not isinstance(result, dict):
+        app.logger.error("Supabase Auth returned invalid admin sign-up JSON")
+        return jsonify({'error': 'The sign-in service returned an invalid response.'}), 502
+    user_data = result.get('user') or result
+    if result.get('access_token') and isinstance(user_data, dict) and user_data.get('id'):
+        _start_admin_session(user_data, email)
+        return jsonify({'success': True, 'authenticated': True})
+
+    return jsonify({
+        'success': True,
+        'authenticated': False,
+        'message': 'Check your email for a confirmation link, then sign in.',
+    })
+
+
 @app.route('/admin_login', methods=['POST'])
 def admin_login():
     data = request.get_json(silent=True) or request.form
-    username = str(data.get('username', '')).strip()
-    password = str(data.get('password', ''))
-    if not ADMIN_PASSWORD:
-        return jsonify({'success': False, 'error': 'Admin access is not configured. Set ADMIN_PASSWORD on the server.'}), 503
-    if hmac.compare_digest(username, ADMIN_USERNAME) and hmac.compare_digest(password, ADMIN_PASSWORD):
-        session.clear()
-        session['is_admin'] = True
-        session.permanent = True
-        return jsonify({'success': True})
-    return jsonify({'success': False, 'error': 'Invalid username or password.'}), 401
+    email = str(data.get('email', '')).strip().lower()
+    password = data.get('password', '')
+    if not isinstance(password, str) or not email:
+        return jsonify({'success': False, 'error': 'Email and password are required.'}), 400
+    if email not in ADMIN_EMAILS:
+        return jsonify({'success': False, 'error': 'This email address is not approved for administrator access.'}), 403
+
+    try:
+        response = _supabase_auth_request(
+            'token?grant_type=password',
+            {'email': email, 'password': password},
+        )
+    except SupabaseAuthNotConfigured:
+        return jsonify({'success': False, 'error': 'Admin sign-in is not configured. Set SUPABASE_URL and SUPABASE_ANON_KEY.'}), 503
+    except requests.RequestException:
+        app.logger.exception("Could not reach Supabase Auth")
+        return jsonify({'success': False, 'error': 'Could not reach the sign-in service. Please try again.'}), 502
+
+    if response.status_code != 200:
+        if response.status_code == 429:
+            return jsonify({'success': False, 'error': 'Too many sign-in attempts. Please wait and try again.'}), 429
+        if response.status_code in {400, 401, 422}:
+            return jsonify({'success': False, 'error': 'Email or password is incorrect. Confirm your email if you just registered.'}), 401
+        app.logger.error("Supabase Auth admin sign-in returned HTTP %s", response.status_code)
+        return jsonify({'success': False, 'error': 'The sign-in service could not sign you in.'}), 502
+
+    try:
+        result = response.json()
+    except ValueError:
+        app.logger.error("Supabase Auth returned invalid admin sign-in JSON")
+        return jsonify({'success': False, 'error': 'The sign-in service returned an invalid response.'}), 502
+
+    if not isinstance(result, dict):
+        app.logger.error("Supabase Auth returned invalid admin sign-in JSON")
+        return jsonify({'success': False, 'error': 'The sign-in service returned an invalid response.'}), 502
+    user_data = result.get('user') or {}
+    if not isinstance(user_data, dict) or not result.get('access_token') or not user_data.get('id'):
+        return jsonify({'success': False, 'error': 'Could not establish an administrator session. Confirm your email and try again.'}), 401
+    authenticated_email = user_data.get('email')
+    if not isinstance(authenticated_email, str) or authenticated_email.strip().lower() not in ADMIN_EMAILS:
+        return jsonify({'success': False, 'error': 'This email address is not approved for administrator access.'}), 403
+
+    _start_admin_session(user_data, email)
+    return jsonify({'success': True})
 
 
 @app.route('/admin_logout', methods=['POST'])

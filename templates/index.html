@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>TransitFlow — Live Bus Network</title>
+    <title>TransitAI — Live Bus Network</title>
     <!-- Tailwind CSS for styling -->
     <script src="https://cdn.tailwindcss.com"></script>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -24,9 +24,9 @@
 </head>
 <body class="transit-landing">
     <header class="landing-nav">
-        <a class="landing-brand" href="/" aria-label="TransitFlow home">
+        <a class="landing-brand" href="/" aria-label="TransitAI home">
             <span class="brand-mark">🚌</span>
-            <span><span class="brand-name">TRANSITFLOW</span><span class="brand-caption">Smart city mobility</span></span>
+            <span><span class="brand-name">TRANSITAI</span><span class="brand-caption">Smart city mobility</span></span>
         </a>
         <div class="nav-actions">
             <div class="nav-status"><span class="status-dot"></span><span id="network-status-text">Live network ready</span></div>
@@ -46,7 +46,6 @@
         <section class="landing-copy">
             <div class="landing-kicker">Choose your portal</div>
             <h1>One network.<br><span>Your dashboard.</span></h1>
-            <p>Go straight to the tools for your role. Passenger, administrator, and driver dashboards each have a dedicated workspace.</p>
             <div class="landing-actions">
                 <a href="/user" class="landing-role portal-user">
                     <span class="role-icon">📍</span>
@@ -74,28 +73,33 @@
         </section>
     </main>
 
-    <!-- Login Modal -->
     <div id="login-modal" role="dialog" aria-modal="true" aria-labelledby="admin-modal-title" class="fixed inset-0 bg-gray-900 bg-opacity-50 flex items-center justify-center p-4 hidden modal-backdrop">
         <div class="bg-white rounded-lg shadow-2xl p-8 w-full max-w-md modal-panel transform scale-95">
             <div class="flex justify-between items-center mb-6">
                 <h2 id="admin-modal-title" class="text-2xl font-bold text-gray-800">Admin Login</h2>
-                <button id="close-modal-button" class="text-gray-500 hover:text-gray-800 text-3xl">&times;</button>
+                <button id="close-modal-button" type="button" class="text-gray-500 hover:text-gray-800 text-3xl" aria-label="Close">&times;</button>
             </div>
-            <!-- Login form -->
+            <div class="mb-5 grid grid-cols-2 gap-2" role="tablist" aria-label="Administrator account">
+                <button id="admin-login-tab" type="button" role="tab" aria-selected="true" class="rounded-lg bg-blue-700 px-4 py-2 font-semibold text-white">Sign in</button>
+                <button id="admin-register-tab" type="button" role="tab" aria-selected="false" class="rounded-lg bg-gray-100 px-4 py-2 font-semibold text-gray-700">Create account</button>
+            </div>
             <form id="login-form">
                 <div class="mb-4">
-                    <label for="username" class="block text-gray-700 text-sm font-bold mb-2">Username</label>
-                    <input type="text" id="username" name="username" class="shadow appearance-none border rounded-lg w-full py-3 px-4 text-gray-700 leading-tight focus:outline-none focus:ring-2 focus:ring-blue-500" required>
+                    <label for="admin-email" class="block text-gray-700 text-sm font-bold mb-2">Approved administrator email</label>
+                    <input type="email" id="admin-email" name="email" autocomplete="email" maxlength="254" class="shadow appearance-none border rounded-lg w-full py-3 px-4 text-gray-700 leading-tight focus:outline-none focus:ring-2 focus:ring-blue-500" required>
                 </div>
                 <div class="mb-6">
-                    <label for="password" class="block text-gray-700 text-sm font-bold mb-2">Password</label>
-                    <input type="password" id="password" name="password" class="shadow appearance-none border rounded-lg w-full py-3 px-4 text-gray-700 mb-3 leading-tight focus:outline-none focus:ring-2 focus:ring-blue-500" required>
+                    <label for="admin-password" class="block text-gray-700 text-sm font-bold mb-2">Password</label>
+                    <input type="password" id="admin-password" name="password" autocomplete="current-password" minlength="8" maxlength="128" class="shadow appearance-none border rounded-lg w-full py-3 px-4 text-gray-700 mb-3 leading-tight focus:outline-none focus:ring-2 focus:ring-blue-500" required>
                 </div>
-                <!-- Error message placeholder -->
-                <p id="error-message" class="text-red-500 text-xs italic mb-4 h-4"></p>
+                <div id="admin-password-confirmation-wrap" class="mb-4 hidden">
+                    <label for="admin-password-confirmation" class="block text-gray-700 text-sm font-bold mb-2">Confirm password</label>
+                    <input type="password" id="admin-password-confirmation" autocomplete="new-password" minlength="8" maxlength="128" class="shadow appearance-none border rounded-lg w-full py-3 px-4 text-gray-700 leading-tight focus:outline-none focus:ring-2 focus:ring-blue-500">
+                </div>
+                <p id="error-message" class="mb-4 text-sm" role="status" aria-live="polite"></p>
                 <div class="flex items-center justify-end">
-                    <button type="submit" class="bg-blue-600 hover:bg-blue-700 text-white font-bold py-2 px-6 rounded-lg focus:outline-none focus:shadow-outline transition-colors duration-300">
-                        Log In
+                    <button id="admin-submit-button" type="submit" class="bg-blue-600 hover:bg-blue-700 text-white font-bold py-2 px-6 rounded-lg focus:outline-none focus:shadow-outline transition-colors duration-300">
+                        Sign in
                     </button>
                 </div>
             </form>
@@ -129,6 +133,10 @@
         const driverModal = document.getElementById('driver-login-modal');
         const loginForm = document.getElementById('login-form');
         const errorMessage = document.getElementById('error-message');
+        const adminSubmitButton = document.getElementById('admin-submit-button');
+        const adminPassword = document.getElementById('admin-password');
+        const adminPasswordConfirmation = document.getElementById('admin-password-confirmation');
+        const adminPasswordConfirmationWrap = document.getElementById('admin-password-confirmation-wrap');
         const driverForm = document.getElementById('driver-portal-form');
         const driverErrorMessage = document.getElementById('driver-error-message');
         const driverSubmitButton = document.getElementById('driver-submit-button');
@@ -140,7 +148,6 @@
                 kicker: 'Choose your portal',
                 heading: 'One network.',
                 dashboard: 'Your dashboard.',
-                intro: 'Go straight to the tools for your role. Passenger, administrator, and driver dashboards each have a dedicated workspace.',
                 passengerTitle: 'Passenger dashboard',
                 passengerDescription: 'Find buses, routes, arrivals & live locations',
                 adminTitle: 'Administrator portal',
@@ -158,7 +165,6 @@
                 kicker: 'अपना पोर्टल चुनें',
                 heading: 'एक नेटवर्क.',
                 dashboard: 'आपका डैशबोर्ड.',
-                intro: 'अपनी भूमिका के अनुसार सीधे टूल पर जाएं। यात्री, प्रशासक और चालक डैशबोर्ड के लिए अलग कार्यक्षेत्र उपलब्ध है।',
                 passengerTitle: 'यात्री डैशबोर्ड',
                 passengerDescription: 'बसें, मार्ग, आगमन और लाइव लोकेशन खोजें',
                 adminTitle: 'प्रशासक पोर्टल',
@@ -176,7 +182,6 @@
                 kicker: 'మీ పోర్టల్‌ను ఎంచుకోండి',
                 heading: 'ఒక నెట్‌వర్క్.',
                 dashboard: 'మీ డాష్‌బోర్డ్.',
-                intro: 'మీ పాత్రకు సరిపోయే టూల్స్‌ను నేరుగా తెరవండి. ప్రయాణికులు, నిర్వాహకులు మరియు డ్రైవర్లకు ప్రత్యేక వర్క్‌స్పేస్ ఉంది.',
                 passengerTitle: 'ప్రయాణికుల డాష్‌బోర్డ్',
                 passengerDescription: 'బస్సులు, మార్గాలు, రాకలు & లైవ్ లొకేషన్ చూడండి',
                 adminTitle: 'నిర్వాహకుల పోర్టల్',
@@ -194,7 +199,6 @@
                 kicker: 'உங்கள் போர்ட்டலைத் தேர்வு செய்யவும்',
                 heading: 'ஒரே நெட்வொர்க்.',
                 dashboard: 'உங்கள் டாஷ்போர்டு.',
-                intro: 'உங்கள் பணிக்கான கருவிகளை நேரடியாகத் திறக்கலாம். பயணி, நிர்வாகி மற்றும் ஓட்டுநர் டாஷ்போர்டுக்கு தனித்தனி பணியிடம் உள்ளது.',
                 passengerTitle: 'பயணி டாஷ்போர்டு',
                 passengerDescription: 'பேருந்துகள், வழிகள், வருகைகள் & நேரடி இருப்பிடம்',
                 adminTitle: 'நிர்வாகி போர்டல்',
@@ -216,7 +220,6 @@
             document.querySelector('.landing-kicker').textContent = text.kicker;
             const heading = document.querySelector('.landing-copy h1');
             heading.innerHTML = `${text.heading}<br><span>${text.dashboard}</span>`;
-            document.querySelector('.landing-copy > p').textContent = text.intro;
             document.querySelector('.portal-user .role-title').textContent = text.passengerTitle;
             document.querySelector('.portal-user .role-description').textContent = text.passengerDescription;
             document.querySelector('.portal-admin .role-title').textContent = text.adminTitle;
@@ -272,28 +275,68 @@
             }
         });
 
+        let adminAuthMode = 'login';
+        function setAdminAuthMode(mode) {
+            adminAuthMode = mode;
+            const registering = mode === 'register';
+            const loginTab = document.getElementById('admin-login-tab');
+            const registerTab = document.getElementById('admin-register-tab');
+            loginTab.setAttribute('aria-selected', String(!registering));
+            registerTab.setAttribute('aria-selected', String(registering));
+            loginTab.className = `rounded-lg px-4 py-2 font-semibold ${registering ? 'bg-gray-100 text-gray-700' : 'bg-blue-700 text-white'}`;
+            registerTab.className = `rounded-lg px-4 py-2 font-semibold ${registering ? 'bg-blue-700 text-white' : 'bg-gray-100 text-gray-700'}`;
+            adminPasswordConfirmationWrap.classList.toggle('hidden', !registering);
+            adminPasswordConfirmation.required = registering;
+            adminPassword.autocomplete = registering ? 'new-password' : 'current-password';
+            document.getElementById('admin-modal-title').textContent = registering ? 'Create administrator account' : 'Admin Login';
+            adminSubmitButton.textContent = registering ? 'Create account' : 'Sign in';
+            errorMessage.textContent = '';
+            errorMessage.className = 'mb-4 text-sm';
+        }
+
+        document.getElementById('admin-login-tab').addEventListener('click', () => setAdminAuthMode('login'));
+        document.getElementById('admin-register-tab').addEventListener('click', () => setAdminAuthMode('register'));
+
         loginForm.addEventListener('submit', async (event) => {
             event.preventDefault();
-            const username = document.getElementById('username').value.trim();
-            const password = document.getElementById('password').value;
-            const submitButton = loginForm.querySelector('button[type="submit"]');
-            submitButton.disabled = true;
-            submitButton.textContent = 'Checking…';
+            const email = document.getElementById('admin-email').value.trim();
+            const password = adminPassword.value;
+            if (adminAuthMode === 'register' && password !== adminPasswordConfirmation.value) {
+                errorMessage.textContent = 'Passwords do not match.';
+                errorMessage.className = 'mb-4 text-sm text-red-600';
+                return;
+            }
+            adminSubmitButton.disabled = true;
+            adminSubmitButton.textContent = adminAuthMode === 'register' ? 'Creating account…' : 'Signing in…';
             errorMessage.textContent = '';
             try {
-                const response = await fetch('/admin_login', {
+                const registering = adminAuthMode === 'register';
+                const payload = { email, password };
+                if (registering) payload.passwordConfirmation = adminPasswordConfirmation.value;
+                const response = await fetch(registering ? '/api/admin/register' : '/admin_login', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ username, password })
+                    body: JSON.stringify(payload)
                 });
                 const result = await response.json();
                 if (!response.ok || !result.success) throw new Error(result.error || 'Admin sign-in failed.');
+                if (registering && !result.authenticated) {
+                    setAdminAuthMode('login');
+                    errorMessage.textContent = result.message || 'Check your email for a confirmation link, then sign in.';
+                    errorMessage.className = 'mb-4 text-sm text-green-700';
+                    return;
+                }
+                if (registering) {
+                    window.location.href = '/admin_dashboard';
+                    return;
+                }
                 window.location.href = '/admin_dashboard';
             } catch (error) {
                 errorMessage.textContent = error.message || 'Could not reach the sign-in service. Try again.';
+                errorMessage.className = 'mb-4 text-sm text-red-600';
             } finally {
-                submitButton.disabled = false;
-                submitButton.textContent = 'Log In';
+                adminSubmitButton.disabled = false;
+                adminSubmitButton.textContent = adminAuthMode === 'register' ? 'Create account' : 'Sign in';
             }
         });
 
