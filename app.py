@@ -650,6 +650,52 @@ def passenger_logout_api():
     return jsonify({'success': True})
 
 
+@app.route('/api/passenger/services')
+def passenger_services_api():
+    if not session.get('passenger_id'):
+        return jsonify({'error': 'Passenger sign-in is required.'}), 401
+    try:
+        rows = _supabase_request(
+            'GET',
+            params={
+                'select': (
+                    'id,bus_number,number_plate,source,destination,stops,status,'
+                    'current_lat,current_lon,available_seats,total_seats,updated_at'
+                ),
+                'order': 'bus_number.asc',
+                'limit': '250',
+            },
+        )
+        if not isinstance(rows, list) or any(
+            not isinstance(row, dict) or row.get('id') is None
+            for row in rows
+        ):
+            app.logger.error("Supabase passenger service list returned an invalid response")
+            return jsonify({'error': 'The bus service returned an invalid response.'}), 502
+        return jsonify([
+            {
+                'objectId': str(row['id']),
+                'busNumber': row.get('bus_number'),
+                'numberPlate': row.get('number_plate'),
+                'source': row.get('source'),
+                'destination': row.get('destination'),
+                'stops': [
+                    stop for stop in row.get('stops', [])
+                    if isinstance(stop, str)
+                ] if isinstance(row.get('stops'), list) else [],
+                'status': row.get('status'),
+                'currentLat': row.get('current_lat'),
+                'currentLon': row.get('current_lon'),
+                'availableSeats': row.get('available_seats'),
+                'totalSeats': row.get('total_seats'),
+                'updated': row.get('updated_at'),
+            }
+            for row in rows
+        ])
+    except (SupabaseNotConfigured, SupabaseRequestError, requests.RequestException) as error:
+        return _api_error(error)
+
+
 @app.route('/api/admin/register', methods=['POST'])
 def admin_register_api():
     data = request.get_json(silent=True)

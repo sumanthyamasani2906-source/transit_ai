@@ -73,6 +73,8 @@ Set the required values in your local environment and in the Render service's en
 
 The `/user` passenger portal requires an account. Passengers can register and sign in with email and password using Supabase Auth. Email confirmation is disabled in the Supabase Auth settings, so users can sign in without a confirmation link. Set a stable `FLASK_SECRET_KEY` in Render so sessions remain valid across app restarts.
 
+The passenger dashboard keeps its voice assistant and live map and also supports searches by route, service number, or vehicle number using buses entered by administrators. The timetable card shows matching buses and their live status; scheduled departure times are not currently stored. Emergency call links open the passenger's phone dialer and require confirmation: 181 for women-safety assistance, 108 for ambulance help, 112 for emergency response, and 1033 for national-highway assistance. The portal does not dispatch responders or automatically share a passenger's location.
+
 ## Usage
 
 1. Open the application.

@@ -124,6 +124,11 @@ class SupabaseApiTests(unittest.TestCase):
         self.assertIn(b"/api/places/search?", response.data)
         self.assertIn(b"/api/routes/driving?", response.data)
         self.assertNotIn(b"openrouteservice", response.data.lower())
+        self.assertIn(b"Service timetable", response.data)
+        self.assertIn(b"tel:181", response.data)
+        self.assertIn(b"tel:108", response.data)
+        self.assertIn(b"tel:112", response.data)
+        self.assertIn(b"tel:1033", response.data)
 
     def test_passenger_registration_starts_session_without_returning_auth_token(self):
         auth_response = Mock(
@@ -222,6 +227,48 @@ class SupabaseApiTests(unittest.TestCase):
         self.assertEqual(bus["stop1"], "Central")
         self.assertNotIn("password", bus)
         self.assertNotIn("password_hash", bus)
+
+    def test_passenger_service_list_requires_passenger_session(self):
+        response = self.client.get("/api/passenger/services")
+        self.assertEqual(response.status_code, 401)
+
+    def test_passenger_service_list_returns_admin_routes_without_driver_phone(self):
+        with self.client.session_transaction() as browser_session:
+            browser_session["passenger_id"] = "passenger-id"
+        row = {
+            "id": "bus-id",
+            "bus_number": "101",
+            "number_plate": "TN-01-AB-1234",
+            "driver_mobile": "+919876543210",
+            "source": "Madurai",
+            "destination": "Chennai",
+            "stops": ["Trichy"],
+            "status": "active",
+            "current_lat": 13.08,
+            "current_lon": 80.27,
+            "available_seats": 12,
+            "total_seats": 40,
+            "updated_at": "2026-12-26T00:00:00Z",
+        }
+        with patch.object(transit_app, "_supabase_request", return_value=[row]) as supabase_request:
+            response = self.client.get("/api/passenger/services")
+
+        self.assertEqual(response.status_code, 200)
+        service = response.get_json()[0]
+        self.assertEqual(service["busNumber"], "101")
+        self.assertEqual(service["stops"], ["Trichy"])
+        self.assertEqual(service["currentLat"], 13.08)
+        self.assertNotIn("driverMobile", service)
+        self.assertNotIn("driver_mobile", supabase_request.call_args.kwargs["params"]["select"])
+
+    def test_passenger_service_list_reports_malformed_provider_data(self):
+        with self.client.session_transaction() as browser_session:
+            browser_session["passenger_id"] = "passenger-id"
+        with patch.object(transit_app, "_supabase_request", return_value={"unexpected": True}):
+            response = self.client.get("/api/passenger/services")
+
+        self.assertEqual(response.status_code, 502)
+        self.assertIn("invalid response", response.get_json()["error"])
 
     def test_driver_token_can_update_only_driver_fields(self):
         row = {

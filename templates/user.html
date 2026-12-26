@@ -13,14 +13,15 @@
 
     <style>
         body { font-family: 'Inter', sans-serif; }
-        html, body { overflow: hidden; height: 100%; width: 100%; }
-        .chat-container { display: flex; flex-direction: column; height: 100%; }
-        .chat-messages { flex-grow: 1; overflow-y: auto; padding: 1rem; }
+        html, body { min-height: 100%; width: 100%; }
+        body { overflow-x: hidden; }
+        .chat-container { display: flex; flex-direction: column; min-height: 560px; }
+        .chat-messages { flex-grow: 1; min-height: 0; overflow-y: auto; padding: 1rem; }
         .message { margin-bottom: 1rem; display: flex; flex-direction: column; }
         .bot-message .message-content { background-color: #e5e7eb; align-self: flex-start; }
         .user-message .message-content { background-color: #3b82f6; color: white; align-self: flex-end; }
         .message-content { padding: 0.75rem 1rem; border-radius: 0.75rem; max-width: 95%; line-height: 1.5; }
-        #map { height: 100%; width: 100%; border-radius: 0.5rem; z-index: 0; }
+        #map { height: 100%; min-height: 560px; width: 100%; border-radius: 0.5rem; z-index: 0; }
         .search-again-btn { background-color: #10b981; color: white; border: none; padding: 0.5rem 1rem; border-radius: 0.5rem; margin-top: 0.75rem; cursor: pointer; font-weight: 500; }
         .search-again-btn:hover { background-color: #059669; }
         .details-list { list-style: none; padding: 0; margin: 0; }
@@ -86,36 +87,156 @@
         </section>
     </main>
     {% else %}
-    <div class="w-full h-screen max-w-screen-2xl mx-auto flex p-4 gap-4">
-        <div class="w-full md:w-1/3 lg:w-1/3 flex flex-col bg-white rounded-lg shadow-2xl chat-container">
-            <header class="bg-gray-800 text-white p-4 rounded-t-lg flex justify-between items-center flex-shrink-0">
-                <h1 class="text-xl font-bold">Bus Assistant</h1>
-                <div class="flex items-center gap-2">
-                    <span class="hidden text-xs text-gray-200 sm:inline">{{ passenger_email }}</span>
-                    <select id="language-select" class="bg-gray-700 text-white rounded-md p-1 text-sm">
+    <main class="mx-auto flex min-h-screen w-full max-w-screen-2xl flex-col gap-4 p-3 md:p-4">
+        <header class="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-white p-4 shadow-lg">
+            <div class="flex items-center gap-3">
+                <span class="grid h-11 w-11 place-items-center rounded-xl bg-blue-100 text-2xl" aria-hidden="true">🚌</span>
+                <div>
+                    <h1 class="text-xl font-extrabold text-slate-900">TransitAI Passenger</h1>
+                    <p class="text-sm text-slate-600">{{ passenger_email }}</p>
+                </div>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+                <label class="sr-only" for="language-select">Language</label>
+                <select id="language-select" class="rounded-md bg-gray-700 p-2 text-sm text-white">
                         <option value="en-IN">English</option>
                         <option value="hi-IN">Hindi</option>
                         <option value="te-IN">Telugu</option>
                         <option value="ta-IN">Tamil</option>
-                    </select>
-                    <button id="passenger-logout" type="button"
-                            class="rounded bg-gray-700 px-2 py-1 text-xs hover:bg-gray-600">Sign out</button>
-                </div>
-            </header>
-            <div id="chat-messages" class="chat-messages"></div>
-            <footer class="p-4 border-t flex-shrink-0">
-                <div class="flex space-x-2">
-                    <input type="text" id="user-input" placeholder="Ask or tap the mic..." class="flex-grow border rounded-lg p-3 focus:ring-2 focus:ring-blue-500 focus:outline-none disabled:bg-gray-200">
-                    <button id="mic-btn" title="Ask with voice">
-                        <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4m-4-8a3 3 0 01-3-3V5a3 3 0 116 0v6a3 3 0 01-3 3z" /></svg>
-                    </button>
-                    <button id="send-btn" class="bg-blue-600 text-white font-semibold px-4 py-3 rounded-lg hover:bg-blue-700 disabled:bg-blue-400">Send</button>
-                </div>
-            </footer>
-        </div>
-        <div id="map" class="w-full md:w-2/3 lg:w-2/3 h-[calc(100vh-2rem)] rounded-lg shadow-2xl"></div>
-    </div>
+                </select>
+                <button id="passenger-logout" type="button"
+                        class="rounded-lg bg-slate-700 px-3 py-2 text-sm font-semibold text-white hover:bg-slate-800">Sign out</button>
+                <button id="sos-open" type="button" aria-haspopup="dialog" aria-expanded="false"
+                        class="flex items-center gap-2 rounded-xl bg-red-600 px-5 py-3 font-bold text-white shadow-md hover:bg-red-700 focus:outline-none focus:ring-4 focus:ring-red-200">
+                    <svg aria-hidden="true" class="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v4m0 4h.01M10.3 3.9 2.8 17a2 2 0 0 0 1.7 3h15a2 2 0 0 0 1.7-3l-7.5-13.1a2 2 0 0 0-3.4 0Z" />
+                    </svg>
+                    <span data-portal-text="sosButton">Emergency SOS</span>
+                </button>
+            </div>
+        </header>
 
+        <datalist id="service-stations"></datalist>
+        <section class="grid flex-shrink-0 grid-cols-1 gap-4 lg:grid-cols-3" aria-label="Bus search options">
+            <article class="flex flex-col gap-3 rounded-2xl border border-violet-100 bg-violet-50 p-5 shadow-md">
+                <div class="flex items-center gap-3">
+                    <span class="grid h-14 w-14 shrink-0 place-items-center rounded-full bg-white text-blue-700" aria-hidden="true">
+                        <svg class="h-8 w-8" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M8 18h8m-7 0v2m6-2v2M5 16V7a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v9H5Zm0-5h14M8 8h2m4 0h2m-8 8h.01m8 0h.01M4 11l-2 2m18-2 2 2" /></svg>
+                    </span>
+                    <h2 class="text-lg font-bold text-slate-900" data-portal-text="routeTitle">Search buses between stops</h2>
+                </div>
+                <label class="sr-only" for="route-from" data-portal-text="fromLabel">From station</label>
+                <input id="route-from" list="service-stations" type="text" autocomplete="off" class="w-full rounded-full border-0 px-5 py-3" placeholder="From station" data-portal-placeholder="fromLabel">
+                <button type="button" id="route-swap" class="mx-auto -my-2 grid h-9 w-9 place-items-center rounded-full bg-white text-blue-800 shadow" aria-label="Swap stations" data-portal-aria="swapStations">
+                    <svg aria-hidden="true" class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M7 3v14m0 0-4-4m4 4 4-4m6 8V7m0 0 4 4m-4-4-4 4" /></svg>
+                </button>
+                <label class="sr-only" for="route-to" data-portal-text="toLabel">To station</label>
+                <input id="route-to" list="service-stations" type="text" autocomplete="off" class="w-full rounded-full border-0 px-5 py-3" placeholder="To station" data-portal-placeholder="toLabel">
+                <div class="mt-auto flex gap-3 pt-2">
+                    <button id="route-search" type="button" class="flex-1 rounded-full bg-rose-400 px-4 py-3 font-semibold text-white hover:bg-rose-500" data-portal-text="searchButton">Search</button>
+                    <button id="route-clear" type="button" class="rounded-full bg-violet-500 px-5 py-3 font-semibold text-white hover:bg-violet-600" data-portal-text="clearButton">Clear</button>
+                </div>
+                <div id="route-results" class="space-y-2" role="status" aria-live="polite"></div>
+            </article>
+
+            <article class="flex flex-col gap-3 rounded-2xl border border-violet-100 bg-violet-50 p-5 shadow-md">
+                <div class="flex items-center gap-3">
+                    <span class="grid h-14 w-14 shrink-0 place-items-center rounded-full bg-white text-blue-700" aria-hidden="true">
+                        <svg class="h-8 w-8" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M5 16V6a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v10M5 16h14m-14 0-2 3h18l-2-3M8 8h8v5H8zM8 19v2m8-2v2m-8-6h.01m8 0h.01" /></svg>
+                    </span>
+                    <h2 class="text-lg font-bold text-slate-900" data-portal-text="vehicleTitle">Search by service or vehicle</h2>
+                </div>
+                <fieldset class="flex flex-wrap gap-x-4 gap-y-2 text-sm font-medium text-slate-800">
+                    <legend class="sr-only" data-portal-text="searchByLabel">Search by</legend>
+                    <label class="flex items-center gap-2"><input type="radio" name="service-search-kind" value="service" checked><span data-portal-text="serviceNumber">Service number</span></label>
+                    <label class="flex items-center gap-2"><input type="radio" name="service-search-kind" value="vehicle"><span data-portal-text="vehicleNumber">Vehicle number</span></label>
+                </fieldset>
+                <label class="sr-only" for="service-query" data-portal-text="serviceQueryLabel">Service or vehicle number</label>
+                <input id="service-query" type="search" autocomplete="off" class="w-full rounded-full border-0 px-5 py-3" placeholder="Service or vehicle number" data-portal-placeholder="serviceQueryLabel">
+                <div class="mt-auto flex gap-3 pt-2">
+                    <button id="vehicle-search" type="button" class="flex-1 rounded-full bg-rose-400 px-4 py-3 font-semibold text-white hover:bg-rose-500" data-portal-text="searchButton">Search</button>
+                    <button id="vehicle-clear" type="button" class="rounded-full bg-violet-500 px-5 py-3 font-semibold text-white hover:bg-violet-600" data-portal-text="clearButton">Clear</button>
+                </div>
+                <div id="vehicle-results" class="space-y-2" role="status" aria-live="polite"></div>
+            </article>
+
+            <article class="flex flex-col gap-3 rounded-2xl border border-violet-100 bg-violet-50 p-5 shadow-md">
+                <div class="flex items-center gap-3">
+                    <span class="grid h-14 w-14 shrink-0 place-items-center rounded-full bg-white text-blue-700" aria-hidden="true">
+                        <svg class="h-8 w-8" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9" /><path stroke-linecap="round" stroke-linejoin="round" d="M12 7v5l3 2M8 2v3m8-3v3" /></svg>
+                    </span>
+                    <h2 class="text-lg font-bold text-slate-900" data-portal-text="timetableTitle">Service timetable</h2>
+                </div>
+                <label class="sr-only" for="timetable-from" data-portal-text="fromLabel">From station</label>
+                <input id="timetable-from" list="service-stations" type="text" autocomplete="off" class="w-full rounded-full border-0 px-5 py-3" placeholder="From station" data-portal-placeholder="fromLabel">
+                <label class="sr-only" for="timetable-to" data-portal-text="toLabel">To station</label>
+                <input id="timetable-to" list="service-stations" type="text" autocomplete="off" class="w-full rounded-full border-0 px-5 py-3" placeholder="To station" data-portal-placeholder="toLabel">
+                <p class="text-center text-xs text-slate-600" data-portal-text="timetableNotice">Scheduled times aren't configured; results show admin-added buses and live status.</p>
+                <div class="mt-auto flex gap-3 pt-2">
+                    <button id="timetable-search" type="button" class="flex-1 rounded-full bg-rose-400 px-4 py-3 font-semibold text-white hover:bg-rose-500" data-portal-text="searchButton">Search</button>
+                    <button id="timetable-clear" type="button" class="rounded-full bg-violet-500 px-5 py-3 font-semibold text-white hover:bg-violet-600" data-portal-text="clearButton">Clear</button>
+                </div>
+                <div id="timetable-results" class="space-y-2" role="status" aria-live="polite"></div>
+            </article>
+        </section>
+
+        <section class="flex min-h-[620px] flex-col gap-4 lg:flex-row" aria-label="Voice assistant and live map">
+            <div class="chat-container w-full rounded-2xl bg-white shadow-xl lg:w-1/3">
+                <header class="flex flex-shrink-0 items-center justify-between rounded-t-lg bg-gray-800 p-4 text-white">
+                    <h2 class="text-xl font-bold text-white">Bus Assistant</h2>
+                    <span class="text-xs text-gray-200" data-portal-text="voiceReady">Voice and text search ready</span>
+                </header>
+                <div id="chat-messages" class="chat-messages"></div>
+                <footer class="flex-shrink-0 border-t p-4">
+                    <div class="flex gap-2">
+                        <input type="text" id="user-input" placeholder="Ask or tap the mic..." class="min-w-0 flex-grow rounded-lg border p-3 focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-gray-200">
+                        <button id="mic-btn" type="button" title="Ask with voice" aria-label="Ask with voice" class="shrink-0">
+                            <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4m-4-8a3 3 0 01-3-3V5a3 3 0 116 0v6a3 3 0 01-3 3z" /></svg>
+                        </button>
+                        <button id="send-btn" type="button" class="rounded-lg bg-blue-600 px-4 py-3 font-semibold text-white hover:bg-blue-700 disabled:bg-blue-400" data-portal-text="sendButton">Send</button>
+                    </div>
+                </footer>
+            </div>
+            <div id="map" class="min-h-[620px] w-full rounded-lg shadow-2xl lg:w-2/3"></div>
+        </section>
+    </main>
+
+    <div id="sos-modal" class="fixed inset-0 z-[100] hidden items-center justify-center overflow-y-auto bg-slate-950/70 p-4" role="dialog" aria-modal="true" aria-labelledby="sos-title">
+        <section class="my-auto w-full max-w-2xl rounded-2xl bg-white p-5 shadow-2xl md:p-7">
+            <div class="flex items-start justify-between gap-3">
+                <div>
+                    <h2 id="sos-title" class="text-2xl font-extrabold text-red-700" data-portal-text="sosTitle">Emergency assistance</h2>
+                    <p class="mt-1 text-sm text-slate-600" data-portal-text="sosIntro">Choose an option to open a call from your phone.</p>
+                </div>
+                <button id="sos-close" type="button" class="rounded-lg px-3 py-1 text-2xl text-slate-600 hover:bg-slate-100" aria-label="Close emergency options" data-portal-aria="closeSos">&times;</button>
+            </div>
+            <div class="mt-5 grid gap-3 sm:grid-cols-2">
+                <article class="rounded-xl border border-pink-200 bg-pink-50 p-4">
+                    <div class="flex items-center gap-3"><span class="text-2xl" aria-hidden="true">🛡️</span><h3 class="font-bold" data-portal-text="womenSafety">Women safety</h3></div>
+                    <a href="tel:181" class="mt-3 inline-flex min-h-11 items-center rounded-lg bg-pink-700 px-4 py-2 font-semibold text-white hover:bg-pink-800" data-portal-text="call181">Call 181</a>
+                </article>
+                <article class="rounded-xl border border-blue-200 bg-blue-50 p-4">
+                    <div class="flex items-center gap-3"><span class="text-2xl" aria-hidden="true">🚑</span><h3 class="font-bold" data-portal-text="medical">Medical assistance</h3></div>
+                    <a href="tel:108" class="mt-3 inline-flex min-h-11 items-center rounded-lg bg-blue-700 px-4 py-2 font-semibold text-white hover:bg-blue-800" data-portal-text="call108">Call ambulance 108</a>
+                </article>
+                <article class="rounded-xl border border-orange-200 bg-orange-50 p-4">
+                    <div class="flex items-center gap-3"><span class="text-2xl" aria-hidden="true">⚠️</span><h3 class="font-bold" data-portal-text="accident">Report an accident</h3></div>
+                    <div class="mt-3 flex flex-wrap gap-2">
+                        <a href="tel:112" class="inline-flex min-h-11 items-center rounded-lg bg-orange-700 px-3 py-2 font-semibold text-white hover:bg-orange-800" data-portal-text="call112">Emergency 112</a>
+                        <a href="tel:108" class="inline-flex min-h-11 items-center rounded-lg border border-orange-700 px-3 py-2 font-semibold text-orange-800 hover:bg-orange-100" data-portal-text="callAmbulance108">Ambulance 108</a>
+                    </div>
+                </article>
+                <article class="rounded-xl border border-amber-200 bg-amber-50 p-4">
+                    <div class="flex items-center gap-3"><span class="text-2xl" aria-hidden="true">🚌</span><h3 class="font-bold" data-portal-text="breakdown">Bus breakdown</h3></div>
+                    <a href="tel:1033" class="mt-3 inline-flex min-h-11 items-center rounded-lg bg-amber-700 px-3 py-2 font-semibold text-white hover:bg-amber-800" data-portal-text="call1033">Highway help 1033</a>
+                    <p class="mt-1 text-xs text-slate-600" data-portal-text="highwayOnly">1033 is for national highways.</p>
+                    <a id="sos-driver-call" class="mt-2 hidden min-h-11 items-center rounded-lg border border-amber-700 px-3 py-2 font-semibold text-amber-900 hover:bg-amber-100" data-portal-text="callDriver">Call bus driver</a>
+                    <p id="sos-driver-empty" class="mt-2 text-xs text-slate-600" data-portal-text="driverUnavailable">Search for a bus to see its driver's call option.</p>
+                </article>
+            </div>
+            <p class="mt-5 rounded-lg bg-slate-100 p-3 text-xs leading-relaxed text-slate-700" data-portal-text="sosDisclaimer">Calls open your phone's dialer and require your confirmation. TransitAI does not dispatch responders or automatically share your location.</p>
+        </section>
+    </div>
 
     <script src="{{ url_for('static', filename='js/bus-api.js') }}"></script>
     <script>
@@ -131,6 +252,7 @@
         }
         langSelect.addEventListener('change', () => {
             localStorage.setItem('transitLanguage', langSelect.value);
+            applyPortalTranslations();
         });
 
         const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -142,6 +264,282 @@
         } else {
             micBtn.style.display = 'none';
         }
+
+        const serviceStations = document.getElementById('service-stations');
+        let passengerServicesCache = null;
+        let passengerServicesLoadedAt = 0;
+        let passengerServicesRequest = null;
+
+        function portalText(key) {
+            return (portalTranslations[langSelect.value] || portalTranslations['en-IN'])[key];
+        }
+
+        function applyPortalTranslations() {
+            document.querySelectorAll('[data-portal-text]').forEach(element => {
+                const value = portalText(element.dataset.portalText);
+                if (value) element.textContent = value;
+            });
+            document.querySelectorAll('[data-portal-placeholder]').forEach(element => {
+                const value = portalText(element.dataset.portalPlaceholder);
+                if (value) element.placeholder = value;
+            });
+            document.querySelectorAll('[data-portal-aria]').forEach(element => {
+                element.setAttribute('aria-label', portalText(element.dataset.portalAria));
+            });
+            micBtn.setAttribute('aria-label', portalText('micTitle'));
+            micBtn.title = portalText('micTitle');
+            if (currentBusData) updateSosDriverContact(currentBusData);
+            if (document.getElementById('route-results').childElementCount) {
+                searchServicesBetween(
+                    document.getElementById('route-from'),
+                    document.getElementById('route-to'),
+                    document.getElementById('route-results'),
+                    'Route search'
+                );
+            }
+            if (document.getElementById('timetable-results').childElementCount) {
+                searchServicesBetween(
+                    document.getElementById('timetable-from'),
+                    document.getElementById('timetable-to'),
+                    document.getElementById('timetable-results'),
+                    'Timetable search'
+                );
+            }
+            if (document.getElementById('vehicle-results').childElementCount) searchPassengerService();
+        }
+
+        async function loadPassengerServices() {
+            if (passengerServicesCache && Date.now() - passengerServicesLoadedAt < 30000) {
+                return passengerServicesCache;
+            }
+            if (passengerServicesRequest) return passengerServicesRequest;
+
+            passengerServicesRequest = BusAPI.listPassengerServices()
+                .then(services => {
+                    if (!Array.isArray(services)) throw new Error('Passenger services returned an invalid response');
+                    passengerServicesCache = services;
+                    passengerServicesLoadedAt = Date.now();
+                    populateServiceStations(services);
+                    return services;
+                })
+                .finally(() => { passengerServicesRequest = null; });
+            return passengerServicesRequest;
+        }
+
+        function getServiceRouteStops(service) {
+            return [service.source, ...(Array.isArray(service.stops) ? service.stops : []), service.destination]
+                .filter(stop => typeof stop === 'string' && stop.trim())
+                .map(stop => stop.trim());
+        }
+
+        function populateServiceStations(services) {
+            const stations = new Set();
+            services.forEach(service => getServiceRouteStops(service).forEach(stop => stations.add(stop)));
+            serviceStations.replaceChildren(...[...stations].sort((a, b) => a.localeCompare(b)).map(stop => {
+                const option = document.createElement('option');
+                option.value = stop;
+                return option;
+            }));
+        }
+
+        function setSearchMessage(container, message, isError = false) {
+            const element = document.createElement('p');
+            element.className = isError ? 'rounded-lg bg-red-50 p-3 text-sm text-red-800' : 'rounded-lg bg-white/80 p-3 text-sm text-slate-700';
+            element.textContent = message;
+            container.replaceChildren(element);
+        }
+
+        function getStatusLabel(status) {
+            if (status === 'active') return portalText('activeStatus');
+            if (status === 'maintenance') return portalText('maintenanceStatus');
+            return portalText('inactiveStatus');
+        }
+
+        function renderPassengerServices(container, services) {
+            container.replaceChildren();
+            services.slice(0, 15).forEach(service => {
+                const card = document.createElement('article');
+                card.className = 'rounded-xl border border-white bg-white/90 p-3 shadow-sm';
+                const title = document.createElement('h3');
+                title.className = 'font-bold text-slate-900';
+                title.textContent = `${portalText('serviceNumber')}: ${service.busNumber || portalText('unknownValue')}`;
+                card.appendChild(title);
+
+                const route = document.createElement('p');
+                route.className = 'mt-1 text-sm text-slate-700';
+                route.textContent = `${portalText('routeLabel')}: ${getServiceRouteStops(service).join(' → ') || portalText('unknownValue')}`;
+                card.appendChild(route);
+
+                const details = document.createElement('p');
+                details.className = 'mt-1 text-xs text-slate-600';
+                const vehicle = service.numberPlate || portalText('unknownValue');
+                const seats = service.availableSeats === null || service.availableSeats === undefined
+                    ? portalText('unknownValue')
+                    : `${service.availableSeats}${service.totalSeats === null || service.totalSeats === undefined ? '' : ` / ${service.totalSeats}`}`;
+                const locationStatus = hasValidCoordinatePair(service.currentLat, service.currentLon)
+                    ? portalText('liveLocation')
+                    : portalText('noLiveLocation');
+                details.textContent = `${portalText('vehicleLabel')}: ${vehicle} · ${portalText('statusLabel')}: ${getStatusLabel(service.status)} · ${portalText('seatsLabel')}: ${seats} · ${locationStatus}`;
+                card.appendChild(details);
+
+                const track = document.createElement('button');
+                track.type = 'button';
+                track.className = 'mt-3 min-h-11 rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800';
+                track.textContent = portalText('trackButton');
+                track.addEventListener('click', () => {
+                    document.getElementById('map').scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    findAndDisplayBus(String(service.busNumber || ''));
+                });
+                card.appendChild(track);
+                container.appendChild(card);
+            });
+        }
+
+        function matchingServicesBetween(services, from, to) {
+            const fromKey = from.trim().toLocaleLowerCase();
+            const toKey = to.trim().toLocaleLowerCase();
+            return services.filter(service => {
+                const route = getServiceRouteStops(service).map(stop => stop.toLocaleLowerCase());
+                const fromIndex = route.indexOf(fromKey);
+                return fromIndex >= 0 && route.findIndex((stop, index) => index > fromIndex && stop === toKey) > fromIndex;
+            });
+        }
+
+        async function searchServicesBetween(fromInput, toInput, results, title) {
+            const from = fromInput.value.trim();
+            const to = toInput.value.trim();
+            if (!from || !to) {
+                setSearchMessage(results, portalText('routeRequired'), true);
+                return;
+            }
+            setSearchMessage(results, portalText('loading'));
+            try {
+                const services = await loadPassengerServices();
+                const matches = matchingServicesBetween(services, from, to);
+                if (!matches.length) {
+                    setSearchMessage(results, portalText('noRouteMatches'));
+                    return;
+                }
+                renderPassengerServices(results, matches);
+            } catch (error) {
+                console.error(`${title} failed:`, error);
+                setSearchMessage(results, portalText('loadError'), true);
+            }
+        }
+
+        async function searchPassengerService() {
+            const query = document.getElementById('service-query').value.trim().toLocaleLowerCase();
+            const results = document.getElementById('vehicle-results');
+            if (!query) {
+                setSearchMessage(results, portalText('serviceRequired'), true);
+                return;
+            }
+            setSearchMessage(results, portalText('loading'));
+            try {
+                const services = await loadPassengerServices();
+                const searchKind = document.querySelector('input[name="service-search-kind"]:checked').value;
+                const matches = services.filter(service => {
+                    const value = searchKind === 'vehicle' ? service.numberPlate : service.busNumber;
+                    return typeof value === 'string' && value.toLocaleLowerCase().includes(query);
+                });
+                if (!matches.length) {
+                    setSearchMessage(results, portalText('noServiceMatches'));
+                    return;
+                }
+                renderPassengerServices(results, matches);
+            } catch (error) {
+                console.error('Passenger service search failed:', error);
+                setSearchMessage(results, portalText('loadError'), true);
+            }
+        }
+
+        function initializeSearchCards() {
+            const routeFrom = document.getElementById('route-from');
+            const routeTo = document.getElementById('route-to');
+            const routeResults = document.getElementById('route-results');
+            const timetableFrom = document.getElementById('timetable-from');
+            const timetableTo = document.getElementById('timetable-to');
+            const timetableResults = document.getElementById('timetable-results');
+            document.getElementById('route-search').addEventListener('click', () =>
+                searchServicesBetween(routeFrom, routeTo, routeResults, 'Route search'));
+            document.getElementById('timetable-search').addEventListener('click', () =>
+                searchServicesBetween(timetableFrom, timetableTo, timetableResults, 'Timetable search'));
+            document.getElementById('vehicle-search').addEventListener('click', searchPassengerService);
+            document.getElementById('route-swap').addEventListener('click', () => {
+                [routeFrom.value, routeTo.value] = [routeTo.value, routeFrom.value];
+            });
+            document.getElementById('route-clear').addEventListener('click', () => {
+                routeFrom.value = '';
+                routeTo.value = '';
+                routeResults.replaceChildren();
+            });
+            document.getElementById('timetable-clear').addEventListener('click', () => {
+                timetableFrom.value = '';
+                timetableTo.value = '';
+                timetableResults.replaceChildren();
+            });
+            document.getElementById('vehicle-clear').addEventListener('click', () => {
+                document.getElementById('service-query').value = '';
+                document.getElementById('vehicle-results').replaceChildren();
+            });
+            document.getElementById('service-query').addEventListener('keyup', event => {
+                if (event.key === 'Enter') searchPassengerService();
+            });
+            [routeFrom, routeTo, timetableFrom, timetableTo].forEach(input => {
+                input.addEventListener('keyup', event => {
+                    if (event.key === 'Enter') {
+                        const isRoute = input === routeFrom || input === routeTo;
+                        searchServicesBetween(
+                            isRoute ? routeFrom : timetableFrom,
+                            isRoute ? routeTo : timetableTo,
+                            isRoute ? routeResults : timetableResults,
+                            isRoute ? 'Route search' : 'Timetable search'
+                        );
+                    }
+                });
+            });
+        }
+
+        function updateSosDriverContact(bus) {
+            const callLink = document.getElementById('sos-driver-call');
+            const noContact = document.getElementById('sos-driver-empty');
+            const number = typeof bus?.driverMobile === 'string' ? bus.driverMobile.trim().replace(/[^\d+]/g, '') : '';
+            if (!/^\+?\d{7,15}$/.test(number)) {
+                callLink.removeAttribute('href');
+                callLink.classList.add('hidden');
+                callLink.classList.remove('inline-flex');
+                noContact.classList.remove('hidden');
+                return;
+            }
+            callLink.href = `tel:${number}`;
+            callLink.textContent = `${portalText('callDriver')} (${bus.busNumber})`;
+            callLink.classList.remove('hidden');
+            callLink.classList.add('inline-flex');
+            noContact.classList.add('hidden');
+        }
+
+        const sosDialog = document.getElementById('sos-modal');
+        const sosOpen = document.getElementById('sos-open');
+        const sosClose = document.getElementById('sos-close');
+        function closeSosDialog() {
+            sosDialog.classList.add('hidden');
+            sosDialog.classList.remove('flex');
+            sosOpen.setAttribute('aria-expanded', 'false');
+            sosOpen.focus();
+        }
+        sosOpen.addEventListener('click', () => {
+            sosDialog.classList.remove('hidden');
+            sosDialog.classList.add('flex');
+            sosOpen.setAttribute('aria-expanded', 'true');
+            sosClose.focus();
+        });
+        sosClose.addEventListener('click', closeSosDialog);
+        sosDialog.addEventListener('click', event => {
+            if (event.target === sosDialog) closeSosDialog();
+        });
+        document.addEventListener('keydown', event => {
+            if (event.key === 'Escape' && !sosDialog.classList.contains('hidden')) closeSosDialog();
+        });
         
         // --- GLOBAL STATE ---
         let userLocation = null;
@@ -190,10 +588,100 @@
                 welcome: "வாருங்கள்! பேருந்து எண்ணை உள்ளிடவும் அல்லது பேச மைக்கைத் தட்டவும்.", searching: "பொறுங்கள், அந்த பேருந்து எண்ணைச் சரிபார்க்கிறேன்...", no_bus: "மன்னிக்கவும், அந்த எண்ணில் பேருந்து எதுவும் கிடைக்கவில்லை.", bus_found: "அருமை! பேருந்தைக் கண்டுபிடித்துவிட்டேன். அதன் நேரடி நிலை இங்கே:", direct_dist_message: "🚍...🧍பேருந்து சுமார் <strong>{distance} கி.மீ</strong> தொலைவில் உள்ளது. அதை அடைய மதிப்பிடப்பட்ட பயண நேரம் <strong>{time} நிமிடங்கள்</strong>.", bus_arriving_message: "பேருந்து இப்போது உங்கள் இருப்பிடத்திற்கு வந்துகொண்டிருக்கிறது!", bus_details_title: "பேருந்து #{busNumber} விவரங்கள்", intercept_plan_title: "இடைமறிப்பு திட்டம் 🗺️", intercept_stop_message: "நீங்கள் பேருந்தைப் பிடிப்பதற்கான சிறந்த வரவிருக்கும் நிறுத்தம்: <strong>{stopName}</strong>", eta_user: "நீங்கள் நிறுத்தத்திற்கு", eta_bus: "பேருந்து நிறுத்தத்திற்கு", search_again: "மீண்டும் தேடு", getting_location: "உங்கள் இருப்பிடத்தைப் பெறுகிறேன்...", location_confirmed: "உங்கள் இருப்பிடத்தை <strong>{city}</strong> அருகே கண்டறிந்துள்ளேன். நீங்கள் இப்போது பேருந்தைத் தேடலாம்.", location_error: "உங்கள் இருப்பிடத்தைப் பெற முடியவில்லை. தயவுசெய்து அனுமதியளித்து புதுப்பிக்கவும்.", no_live_location: "இந்த பேருந்து கிடைத்தது, ஆனால் அது தற்போது அதன் நேரடி இருப்பிடத்தை ஒளிபரப்பவில்லை.", bus_not_active: "பேருந்து {busNumber} கிடைத்தது, ஆனால் அது தற்போது சேவையில் இல்லை. அதன் நிலை: {status}.", last_updated: "கடைசியாகப் புதுப்பிக்கப்பட்டது", driver_name: "ஓட்டுநர்", driver_mobile: "ஓட்டுநர் மொபைల్", available_seats: "கிடைக்கும் இருக்கைகள்", total_seats: "மொத்த இருக்கைகள்", route: "பாதை", number_plate: "வாகன எண்", weather: "வானிலை", need_bus_context: "அதன் விவரங்களைக் கேட்பதற்கு முன், ஒரு பேருந்தைக் கண்டுபிடிக்கவும்.", not_provided: "வழங்கப்படவில்லை", sms_title: "SMS அறிவிப்புகளைப் பெறவும் 📱", phone_placeholder: "உங்கள் தொலைபேசி எண்ணை உள்ளிடவும்...", sms_btn_text: "SMS அனுப்பு", sending_sms: "அனுப்புகிறது...", sms_sent: "✅ SMS வெற்றிகரமாக அனுப்பப்பட்டது!", sms_error: "❌ SMS அனுப்ப முடியவில்லை. மீண்டும் முயற்சிக்கவும்.", unrecognized_bus_number: "நான் பேருந்து எண்ணை அடையாளம் காணவில்லை. மீண்டும் முயற்சிக்கவும்."
             }
         };
-        
+
+        const portalTranslations = {
+            'en-IN': {
+                sosButton: "Emergency SOS", routeTitle: "Search buses between stops", fromLabel: "From station", toLabel: "To station",
+                searchButton: "Search", clearButton: "Clear", vehicleTitle: "Search by service or vehicle", searchByLabel: "Search by",
+                serviceNumber: "Service number", vehicleNumber: "Vehicle number", serviceQueryLabel: "Service or vehicle number",
+                timetableTitle: "Service timetable", timetableNotice: "Scheduled times aren't configured; results show admin-added buses and live status.",
+                voiceReady: "Voice and text search ready", sendButton: "Send", sosTitle: "Emergency assistance",
+                sosIntro: "Choose an option to open a call from your phone.", womenSafety: "Women safety", call181: "Call 181",
+                medical: "Medical assistance", call108: "Call ambulance 108", accident: "Report an accident",
+                call112: "Emergency 112", callAmbulance108: "Ambulance 108", breakdown: "Bus breakdown",
+                call1033: "Highway help 1033", highwayOnly: "1033 is for national highways.", callDriver: "Call current bus driver",
+                driverUnavailable: "Search for a bus to see its driver's call option.", swapStations: "Swap stations",
+                closeSos: "Close emergency options", micTitle: "Ask with voice",
+                sosDisclaimer: "Calls open your phone's dialer and require your confirmation. TransitAI does not dispatch responders or automatically share your location.",
+                loading: "Loading admin-added bus services…", routeRequired: "Enter both station names.",
+                serviceRequired: "Enter a service or vehicle number.", loadError: "Could not load bus services. Please try again.",
+                noRouteMatches: "No admin-added bus service matches those stops.", noServiceMatches: "No matching bus service was found.",
+                trackButton: "Track on map", routeLabel: "Route", vehicleLabel: "Vehicle", statusLabel: "Status",
+                seatsLabel: "Seats", liveLocation: "Live location available", noLiveLocation: "Live location unavailable",
+                activeStatus: "In service", inactiveStatus: "Not in service", maintenanceStatus: "Maintenance",
+                updatedLabel: "Updated", unknownValue: "Not provided"
+            },
+            'hi-IN': {
+                sosButton: "आपातकालीन SOS", routeTitle: "स्टॉप के बीच बस खोजें", fromLabel: "कहाँ से", toLabel: "कहाँ तक",
+                searchButton: "खोजें", clearButton: "साफ़ करें", vehicleTitle: "सेवा या वाहन से खोजें", searchByLabel: "इससे खोजें",
+                serviceNumber: "सेवा संख्या", vehicleNumber: "वाहन संख्या", serviceQueryLabel: "सेवा या वाहन संख्या",
+                timetableTitle: "सेवा समय-सारणी", timetableNotice: "निर्धारित समय उपलब्ध नहीं हैं; परिणामों में व्यवस्थापक द्वारा जोड़ी गई बसें और उनकी लाइव स्थिति है।",
+                voiceReady: "आवाज़ और टेक्स्ट खोज उपलब्ध", sendButton: "भेजें", sosTitle: "आपातकालीन सहायता",
+                sosIntro: "अपने फ़ोन से कॉल शुरू करने के लिए विकल्प चुनें।", womenSafety: "महिला सुरक्षा", call181: "181 पर कॉल करें",
+                medical: "चिकित्सा सहायता", call108: "एम्बुलेंस 108 पर कॉल करें", accident: "दुर्घटना की सूचना दें",
+                call112: "आपातकालीन सेवा 112", callAmbulance108: "एम्बुलेंस 108", breakdown: "बस खराब होना",
+                call1033: "राजमार्ग सहायता 1033", highwayOnly: "1033 राष्ट्रीय राजमार्गों के लिए है।", callDriver: "वर्तमान बस चालक को कॉल करें",
+                driverUnavailable: "चालक का कॉल विकल्प देखने के लिए पहले बस खोजें।", swapStations: "स्टॉप बदलें",
+                closeSos: "आपातकालीन विकल्प बंद करें", micTitle: "आवाज़ से पूछें",
+                sosDisclaimer: "कॉल आपके फ़ोन के डायलर में खुलेगी और आपकी पुष्टि आवश्यक है। TransitAI सहायता नहीं भेजता और आपका स्थान अपने-आप साझा नहीं करता।",
+                loading: "व्यवस्थापक द्वारा जोड़ी गई बसें लोड हो रही हैं…", routeRequired: "दोनों स्टॉप के नाम दर्ज करें।",
+                serviceRequired: "सेवा या वाहन संख्या दर्ज करें।", loadError: "बस सेवाएँ लोड नहीं हो सकीं। फिर से प्रयास करें।",
+                noRouteMatches: "इन स्टॉप के लिए व्यवस्थापक द्वारा जोड़ी गई बस सेवा नहीं मिली।", noServiceMatches: "मेल खाती बस सेवा नहीं मिली।",
+                trackButton: "मानचित्र पर ट्रैक करें", routeLabel: "मार्ग", vehicleLabel: "वाहन", statusLabel: "स्थिति",
+                seatsLabel: "सीटें", liveLocation: "लाइव स्थान उपलब्ध", noLiveLocation: "लाइव स्थान उपलब्ध नहीं",
+                activeStatus: "सेवा में", inactiveStatus: "सेवा में नहीं", maintenanceStatus: "रखरखाव",
+                updatedLabel: "अपडेट", unknownValue: "उपलब्ध नहीं"
+            },
+            'te-IN': {
+                sosButton: "అత్యవసర SOS", routeTitle: "స్టాప్‌ల మధ్య బస్సులను వెతకండి", fromLabel: "ఎక్కడి నుంచి", toLabel: "ఎక్కడికి",
+                searchButton: "వెతకండి", clearButton: "తొలగించండి", vehicleTitle: "సర్వీస్ లేదా వాహనం ద్వారా వెతకండి", searchByLabel: "దీని ద్వారా వెతకండి",
+                serviceNumber: "సర్వీస్ నంబర్", vehicleNumber: "వాహన నంబర్", serviceQueryLabel: "సర్వీస్ లేదా వాహన నంబర్",
+                timetableTitle: "సర్వీస్ టైమ్‌టేబుల్", timetableNotice: "షెడ్యూల్ సమయాలు అందుబాటులో లేవు; నిర్వాహకుడు జోడించిన బస్సులు, ప్రత్యక్ష స్థితి చూపబడతాయి.",
+                voiceReady: "వాయిస్ మరియు టెక్స్ట్ శోధన సిద్ధంగా ఉంది", sendButton: "పంపండి", sosTitle: "అత్యవసర సహాయం",
+                sosIntro: "మీ ఫోన్‌లో కాల్ ప్రారంభించడానికి ఒక ఎంపికను ఎంచుకోండి.", womenSafety: "మహిళల భద్రత", call181: "181కు కాల్ చేయండి",
+                medical: "వైద్య సహాయం", call108: "అంబులెన్స్ 108కు కాల్ చేయండి", accident: "ప్రమాదాన్ని నివేదించండి",
+                call112: "అత్యవసర సేవ 112", callAmbulance108: "అంబులెన్స్ 108", breakdown: "బస్సు చెడిపోవడం",
+                call1033: "హైవే సహాయం 1033", highwayOnly: "1033 జాతీయ రహదారుల కోసం మాత్రమే.", callDriver: "ప్రస్తుత బస్సు డ్రైవర్‌కు కాల్ చేయండి",
+                driverUnavailable: "డ్రైవర్ కాల్ ఎంపిక కోసం ముందుగా బస్సును వెతకండి.", swapStations: "స్టాప్‌లను మార్చండి",
+                closeSos: "అత్యవసర ఎంపికలను మూసివేయండి", micTitle: "వాయిస్ ద్వారా అడగండి",
+                sosDisclaimer: "కాల్ మీ ఫోన్ డయలర్‌లో తెరుచుకుంటుంది; మీ నిర్ధారణ అవసరం. TransitAI సహాయకులను పంపదు లేదా మీ స్థానాన్ని ఆటోమేటిక్‌గా పంచుకోదు.",
+                loading: "నిర్వాహకుడు జోడించిన బస్సులు లోడ్ అవుతున్నాయి…", routeRequired: "రెండు స్టాప్‌ల పేర్లను నమోదు చేయండి.",
+                serviceRequired: "సర్వీస్ లేదా వాహన నంబర్‌ను నమోదు చేయండి.", loadError: "బస్సు సేవలను లోడ్ చేయలేకపోయాం. మళ్లీ ప్రయత్నించండి.",
+                noRouteMatches: "ఈ స్టాప్‌లకు నిర్వాహకుడు జోడించిన బస్సు సేవ లేదు.", noServiceMatches: "సరిపోలే బస్సు సేవ కనబడలేదు.",
+                trackButton: "మ్యాప్‌లో ట్రాక్ చేయండి", routeLabel: "మార్గం", vehicleLabel: "వాహనం", statusLabel: "స్థితి",
+                seatsLabel: "సీట్లు", liveLocation: "ప్రత్యక్ష స్థానం అందుబాటులో ఉంది", noLiveLocation: "ప్రత్యక్ష స్థానం అందుబాటులో లేదు",
+                activeStatus: "సేవలో ఉంది", inactiveStatus: "సేవలో లేదు", maintenanceStatus: "నిర్వహణ",
+                updatedLabel: "నవీకరణ", unknownValue: "అందించలేదు"
+            },
+            'ta-IN': {
+                sosButton: "அவசர SOS", routeTitle: "நிறுத்தங்களுக்கு இடையே பேருந்துகளைத் தேடுங்கள்", fromLabel: "புறப்படும் இடம்", toLabel: "சேரும் இடம்",
+                searchButton: "தேடு", clearButton: "அழி", vehicleTitle: "சேவை அல்லது வாகன எண் மூலம் தேடுங்கள்", searchByLabel: "தேடும் வகை",
+                serviceNumber: "சேவை எண்", vehicleNumber: "வாகன எண்", serviceQueryLabel: "சேவை அல்லது வாகன எண்",
+                timetableTitle: "சேவை நேர அட்டவணை", timetableNotice: "அட்டவணை நேரங்கள் அமைக்கப்படவில்லை; நிர்வாகி சேர்த்த பேருந்துகள் மற்றும் நேரடி நிலை காட்டப்படும்.",
+                voiceReady: "குரல் மற்றும் உரைத் தேடல் தயார்", sendButton: "அனுப்பு", sosTitle: "அவசர உதவி",
+                sosIntro: "உங்கள் தொலைபேசியில் அழைப்பைத் தொடங்க ஒரு விருப்பத்தைத் தேர்ந்தெடுக்கவும்.", womenSafety: "பெண்கள் பாதுகாப்பு", call181: "181-ஐ அழைக்கவும்",
+                medical: "மருத்துவ உதவி", call108: "ஆம்புலன்ஸ் 108-ஐ அழைக்கவும்", accident: "விபத்தைப் புகாரளிக்கவும்",
+                call112: "அவசர உதவி 112", callAmbulance108: "ஆம்புலன்ஸ் 108", breakdown: "பேருந்து பழுது",
+                call1033: "நெடுஞ்சாலை உதவி 1033", highwayOnly: "1033 தேசிய நெடுஞ்சாலைகளுக்கு மட்டுமே.", callDriver: "தற்போதைய பேருந்து ஓட்டுநரை அழைக்கவும்",
+                driverUnavailable: "ஓட்டுநர் அழைப்பு விருப்பத்தைப் பார்க்க முதலில் பேருந்தைத் தேடுங்கள்.", swapStations: "நிறுத்தங்களை மாற்றவும்",
+                closeSos: "அவசர விருப்பங்களை மூடவும்", micTitle: "குரல் மூலம் கேளுங்கள்",
+                sosDisclaimer: "அழைப்பு உங்கள் தொலைபேசி டயலரில் திறக்கும்; உங்கள் உறுதிப்படுத்தல் தேவை. TransitAI உதவியாளர்களை அனுப்பாது அல்லது உங்கள் இருப்பிடத்தைத் தானாகப் பகிராது.",
+                loading: "நிர்வாகி சேர்த்த பேருந்துகள் ஏற்றப்படுகின்றன…", routeRequired: "இரு நிறுத்தங்களின் பெயர்களையும் உள்ளிடவும்.",
+                serviceRequired: "சேவை அல்லது வாகன எண்ணை உள்ளிடவும்.", loadError: "பேருந்து சேவைகளை ஏற்ற முடியவில்லை. மீண்டும் முயற்சிக்கவும்.",
+                noRouteMatches: "இந்த நிறுத்தங்களுக்கு நிர்வாகி சேர்த்த பேருந்து சேவை இல்லை.", noServiceMatches: "பொருந்தும் பேருந்து சேவை கிடைக்கவில்லை.",
+                trackButton: "வரைபடத்தில் கண்காணி", routeLabel: "பாதை", vehicleLabel: "வாகனம்", statusLabel: "நிலை",
+                seatsLabel: "இருக்கைகள்", liveLocation: "நேரடி இருப்பிடம் உள்ளது", noLiveLocation: "நேரடி இருப்பிடம் இல்லை",
+                activeStatus: "சேவையில்", inactiveStatus: "சேவையில் இல்லை", maintenanceStatus: "பராமரிப்பு",
+                updatedLabel: "புதுப்பிப்பு", unknownValue: "வழங்கப்படவில்லை"
+            }
+        };
+
         // --- INITIALIZATION & EVENT LISTENERS ---
         document.addEventListener('DOMContentLoaded', () => {
             initializeMap();
+            applyPortalTranslations();
+            initializeSearchCards();
+            loadPassengerServices().catch(error => console.warn('Could not load passenger service stations:', error));
             startNewSearch();
         });
         sendBtn.addEventListener('click', () => handleUserInput());
@@ -230,6 +718,7 @@
             if (trackingInterval) clearInterval(trackingInterval);
             chatMessages.innerHTML = '';
             currentBusData = null;
+            updateSosDriverContact(null);
             const lang = translations[langSelect.value] || translations['en-IN'];
             addBotMessage(lang.welcome);
             toggleInput(true);
@@ -296,12 +785,10 @@
         
         async function findAndDisplayBus(busNumber) {
             const lang = translations[langSelect.value] || translations['en-IN'];
+            if (trackingInterval) clearInterval(trackingInterval);
+            currentBusData = null;
+            updateSosDriverContact(null);
             addBotMessage(lang.searching);
-            if (!userLocation) {
-                addBotMessage(lang.location_error);
-                addBotMessage(`<button class="search-again-btn">${lang.search_again}</button>`);
-                return;
-            }
             try {
                 const buses = await BusAPI.findByNumber(busNumber);
                 
@@ -309,10 +796,13 @@
                     addBotMessage(lang.no_bus);
                 } else {
                     const bus = buses[0];
+                    currentBusData = bus;
+                    updateSosDriverContact(bus);
                     if (bus.status === 'active') {
-                        currentBusData = bus;
                         if (!hasValidCoordinatePair(currentBusData.currentLat, currentBusData.currentLon)) {
                             addBotMessage(lang.no_live_location);
+                        } else if (!userLocation) {
+                            addBotMessage(lang.location_error);
                         } else {
                             addBotMessage(lang.bus_found);
                             await displayBusInfo(currentBusData);
@@ -323,6 +813,7 @@
                 }
             } catch (error) {
                 console.error("Error finding bus:", error);
+                addBotMessage(portalText('loadError'));
             } finally {
                 addBotMessage(`<button class="search-again-btn">${lang.search_again}</button>`);
             }

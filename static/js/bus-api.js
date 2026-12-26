@@ -18,6 +18,10 @@ window.BusAPI = {
         return this.request(`/api/buses/search?busNumber=${encodeURIComponent(busNumber)}`);
     },
 
+    listPassengerServices() {
+        return this.request('/api/passenger/services');
+    },
+
     get(objectId) {
         return this.request(`/api/buses/${encodeURIComponent(objectId)}`);
     },
