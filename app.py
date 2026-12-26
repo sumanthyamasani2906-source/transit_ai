@@ -26,6 +26,7 @@ ADMIN_USERNAME = os.getenv("ADMIN_USERNAME", "admin")
 ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "")
 SUPABASE_URL = os.getenv("SUPABASE_URL", "").rstrip("/")
 SUPABASE_SERVICE_ROLE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "")
+SUPABASE_ANON_KEY = os.getenv("SUPABASE_ANON_KEY", "")
 _driver_token_serializer = URLSafeTimedSerializer(app.secret_key, salt="driver-api")
 _person_detector = None
 
@@ -67,6 +68,10 @@ class SupabaseRequestError(Exception):
     pass
 
 
+class SupabaseAuthNotConfigured(Exception):
+    pass
+
+
 def _supabase_request(method, *, params=None, payload=None):
     if not SUPABASE_URL or not SUPABASE_SERVICE_ROLE_KEY:
         raise SupabaseNotConfigured
@@ -93,6 +98,21 @@ def _supabase_request(method, *, params=None, payload=None):
     if response.status_code == 204 or not response.content:
         return []
     return response.json()
+
+
+def _supabase_auth_request(endpoint, payload):
+    if not SUPABASE_URL or not SUPABASE_ANON_KEY:
+        raise SupabaseAuthNotConfigured
+
+    return requests.post(
+        f"{SUPABASE_URL}/auth/v1/{endpoint}",
+        headers={
+            "apikey": SUPABASE_ANON_KEY,
+            "Content-Type": "application/json",
+        },
+        json=payload,
+        timeout=15,
+    )
 
 
 def _bus_from_database(row):
@@ -188,7 +208,12 @@ else:
 @app.route('/')
 def index(): return render_template('index.html')
 @app.route('/user')
-def user(): return render_template('user.html')
+def user():
+    return render_template(
+        'user.html',
+        authenticated=bool(session.get('passenger_id')),
+        passenger_email=session.get('passenger_email', ''),
+    )
 @app.route('/admin_dashboard')
 @app.route('/bus')
 @admin_required
@@ -196,6 +221,124 @@ def bus(): return render_template('bus.html')
 @app.route('/add_bus')
 @admin_required
 def add_bus(): return render_template('add_bus.html')
+
+
+@app.route('/api/passenger/register', methods=['POST'])
+def passenger_register_api():
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'A JSON registration request is required.'}), 400
+
+    email = data.get('email')
+    password = data.get('password')
+    password_confirmation = data.get('passwordConfirmation')
+    if not isinstance(email, str) or not isinstance(password, str):
+        return jsonify({'error': 'Email and password are required.'}), 400
+
+    email = email.strip().lower()
+    if not email or len(email) > 254 or not re.fullmatch(r'[^@\s]+@[^@\s]+\.[^@\s]+', email):
+        return jsonify({'error': 'Enter a valid email address.'}), 400
+    if len(password) < 8 or len(password) > 128:
+        return jsonify({'error': 'Password must be between 8 and 128 characters.'}), 400
+    if password_confirmation != password:
+        return jsonify({'error': 'Passwords do not match.'}), 400
+
+    try:
+        response = _supabase_auth_request('signup', {'email': email, 'password': password})
+    except SupabaseAuthNotConfigured:
+        return jsonify({'error': 'Passenger sign-in is not configured. Set SUPABASE_URL and SUPABASE_ANON_KEY.'}), 503
+    except requests.RequestException:
+        app.logger.exception("Could not reach Supabase Auth")
+        return jsonify({'error': 'Could not reach the sign-in service. Please try again.'}), 502
+
+    if response.status_code not in {200, 201}:
+        if response.status_code in {400, 422}:
+            return jsonify({'error': 'Could not create the account. Check the email and password, or sign in if you already registered.'}), 400
+        if response.status_code == 429:
+            return jsonify({'error': 'Too many sign-up attempts. Please wait and try again.'}), 429
+        app.logger.error("Supabase Auth sign-up returned HTTP %s", response.status_code)
+        return jsonify({'error': 'The sign-in service could not create the account.'}), 502
+
+    try:
+        result = response.json()
+    except ValueError:
+        app.logger.error("Supabase Auth returned invalid sign-up JSON")
+        return jsonify({'error': 'The sign-in service returned an invalid response.'}), 502
+
+    if not isinstance(result, dict):
+        app.logger.error("Supabase Auth returned invalid sign-up JSON")
+        return jsonify({'error': 'The sign-in service returned an invalid response.'}), 502
+    user_data = result.get('user') or result
+    access_token = result.get('access_token')
+    if access_token and isinstance(user_data, dict) and user_data.get('id'):
+        session.clear()
+        session['passenger_id'] = str(user_data['id'])
+        session['passenger_email'] = user_data.get('email', email)
+        session.permanent = True
+        return jsonify({'success': True, 'authenticated': True})
+
+    return jsonify({
+        'success': True,
+        'authenticated': False,
+        'message': 'Check your email for a confirmation link, then sign in.',
+    })
+
+
+@app.route('/api/passenger/login', methods=['POST'])
+def passenger_login_api():
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'A JSON sign-in request is required.'}), 400
+
+    email = data.get('email')
+    password = data.get('password')
+    if not isinstance(email, str) or not isinstance(password, str) or not email.strip() or not password:
+        return jsonify({'error': 'Email and password are required.'}), 400
+
+    try:
+        response = _supabase_auth_request(
+            'token?grant_type=password',
+            {'email': email.strip().lower(), 'password': password},
+        )
+    except SupabaseAuthNotConfigured:
+        return jsonify({'error': 'Passenger sign-in is not configured. Set SUPABASE_URL and SUPABASE_ANON_KEY.'}), 503
+    except requests.RequestException:
+        app.logger.exception("Could not reach Supabase Auth")
+        return jsonify({'error': 'Could not reach the sign-in service. Please try again.'}), 502
+
+    if response.status_code != 200:
+        if response.status_code == 429:
+            return jsonify({'error': 'Too many sign-in attempts. Please wait and try again.'}), 429
+        if response.status_code in {400, 401, 422}:
+            return jsonify({'error': 'Email or password is incorrect. Confirm your email if you just registered.'}), 401
+        app.logger.error("Supabase Auth sign-in returned HTTP %s", response.status_code)
+        return jsonify({'error': 'The sign-in service could not sign you in.'}), 502
+
+    try:
+        result = response.json()
+    except ValueError:
+        app.logger.error("Supabase Auth returned invalid sign-in JSON")
+        return jsonify({'error': 'The sign-in service returned an invalid response.'}), 502
+
+    if not isinstance(result, dict):
+        app.logger.error("Supabase Auth returned invalid sign-in JSON")
+        return jsonify({'error': 'The sign-in service returned an invalid response.'}), 502
+    user_data = result.get('user') or {}
+    if not isinstance(user_data, dict) or not result.get('access_token') or not user_data.get('id'):
+        return jsonify({'error': 'Could not establish a passenger session. Confirm your email and try again.'}), 401
+
+    session.clear()
+    session['passenger_id'] = str(user_data['id'])
+    session['passenger_email'] = user_data.get('email', email.strip().lower())
+    session.permanent = True
+    return jsonify({'success': True, 'authenticated': True})
+
+
+@app.route('/api/passenger/logout', methods=['POST'])
+def passenger_logout_api():
+    session.pop('passenger_id', None)
+    session.pop('passenger_email', None)
+    return jsonify({'success': True})
 
 
 @app.route('/admin_login', methods=['POST'])

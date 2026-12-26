@@ -1,5 +1,5 @@
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import app as transit_app
 from werkzeug.security import generate_password_hash
@@ -10,12 +10,108 @@ class SupabaseApiTests(unittest.TestCase):
         self.client = transit_app.app.test_client()
         self.original_url = transit_app.SUPABASE_URL
         self.original_key = transit_app.SUPABASE_SERVICE_ROLE_KEY
+        self.original_anon_key = transit_app.SUPABASE_ANON_KEY
         transit_app.SUPABASE_URL = "https://example.supabase.co"
         transit_app.SUPABASE_SERVICE_ROLE_KEY = "test-service-key"
+        transit_app.SUPABASE_ANON_KEY = "test-anon-key"
 
     def tearDown(self):
         transit_app.SUPABASE_URL = self.original_url
         transit_app.SUPABASE_SERVICE_ROLE_KEY = self.original_key
+        transit_app.SUPABASE_ANON_KEY = self.original_anon_key
+
+    def test_passenger_portal_requires_a_session(self):
+        response = self.client.get("/user")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b"Create account", response.data)
+        self.assertNotIn(b"Bus Assistant", response.data)
+
+        with self.client.session_transaction() as browser_session:
+            browser_session["passenger_id"] = "passenger-id"
+            browser_session["passenger_email"] = "rider@example.com"
+        response = self.client.get("/user")
+
+        self.assertIn(b"Bus Assistant", response.data)
+        self.assertIn(b"rider@example.com", response.data)
+        self.assertNotIn(b"Create account", response.data)
+
+    def test_passenger_registration_starts_session_without_returning_auth_token(self):
+        auth_response = Mock(
+            status_code=200,
+            json=Mock(return_value={
+                "access_token": "private-user-token",
+                "user": {"id": "passenger-id", "email": "rider@example.com"},
+            }),
+        )
+        with patch.object(transit_app.requests, "post", return_value=auth_response) as auth_request:
+            response = self.client.post(
+                "/api/passenger/register",
+                json={
+                    "email": "Rider@example.com",
+                    "password": "a-secure-password",
+                    "passwordConfirmation": "a-secure-password",
+                },
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_json(), {"success": True, "authenticated": True})
+        self.assertNotIn(b"private-user-token", response.data)
+        self.assertEqual(
+            auth_request.call_args.args[0],
+            "https://example.supabase.co/auth/v1/signup",
+        )
+        self.assertEqual(auth_request.call_args.kwargs["headers"]["apikey"], "test-anon-key")
+        self.assertIn(b"Bus Assistant", self.client.get("/user").data)
+
+    def test_passenger_registration_reports_email_confirmation(self):
+        auth_response = Mock(
+            status_code=200,
+            json=Mock(return_value={"user": {"id": "passenger-id", "email": "rider@example.com"}}),
+        )
+        with patch.object(transit_app.requests, "post", return_value=auth_response):
+            response = self.client.post(
+                "/api/passenger/register",
+                json={
+                    "email": "rider@example.com",
+                    "password": "a-secure-password",
+                    "passwordConfirmation": "a-secure-password",
+                },
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.get_json()["authenticated"])
+        self.assertIn(b"Check your email", response.data)
+        self.assertNotIn(b"Bus Assistant", self.client.get("/user").data)
+
+    def test_passenger_login_sets_session_and_rejects_bad_credentials(self):
+        auth_response = Mock(
+            status_code=200,
+            json=Mock(return_value={
+                "access_token": "private-user-token",
+                "user": {"id": "passenger-id", "email": "rider@example.com"},
+            }),
+        )
+        with patch.object(transit_app.requests, "post", return_value=auth_response) as auth_request:
+            response = self.client.post(
+                "/api/passenger/login",
+                json={"email": "Rider@example.com", "password": "a-secure-password"},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            auth_request.call_args.args[0],
+            "https://example.supabase.co/auth/v1/token?grant_type=password",
+        )
+        self.assertNotIn(b"private-user-token", response.data)
+        self.assertIn(b"Bus Assistant", self.client.get("/user").data)
+
+        auth_response.status_code = 400
+        with patch.object(transit_app.requests, "post", return_value=auth_response):
+            response = self.client.post(
+                "/api/passenger/login",
+                json={"email": "rider@example.com", "password": "wrong-password"},
+            )
+        self.assertEqual(response.status_code, 401)
 
     def test_public_bus_search_never_returns_password_hash(self):
         row = {
@@ -72,6 +168,15 @@ class SupabaseApiTests(unittest.TestCase):
         response = self.client.get("/api/buses/search?busNumber=101")
         self.assertEqual(response.status_code, 503)
         self.assertIn("SUPABASE_URL", response.get_json()["error"])
+
+    def test_passenger_auth_requires_anon_key(self):
+        transit_app.SUPABASE_ANON_KEY = ""
+        response = self.client.post(
+            "/api/passenger/login",
+            json={"email": "rider@example.com", "password": "a-secure-password"},
+        )
+        self.assertEqual(response.status_code, 503)
+        self.assertIn("SUPABASE_ANON_KEY", response.get_json()["error"])
 
 
 if __name__ == "__main__":
