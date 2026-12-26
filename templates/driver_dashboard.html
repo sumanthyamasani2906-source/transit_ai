@@ -109,7 +109,6 @@
     <script src="{{ url_for('static', filename='js/bus-api.js') }}"></script>
     <script>
         // --- CONFIGURATION ---
-        const ORS_API_KEY = {{ ORS_API_KEY|tojson }};
         const OPENWEATHER_API_KEY = {{ OPENWEATHER_API_KEY|tojson }};
         const ARRIVAL_THRESHOLD_METERS = 150; // How close to a stop to consider it "visited"
 
@@ -141,6 +140,9 @@
         let map, busMarker, routePolyline;
         let loggedInBus = null;
         let lastUpdateTime = null;
+        let lastSupabaseUpdateAt = 0;
+        let isUpdatingSupabase = false;
+        let latestLocation = null;
         let scheduledStops = []; 
         let isUpdatingRoute = false; 
         let hasReceivedFirstLocation = false;
@@ -260,11 +262,16 @@
             });
 
             initializeMap();
-            await getScheduledStops(); 
             startLocationTracking();
-            await setupCamera();
-            
             setInterval(updateSupabase, 30000);
+            await getScheduledStops();
+            if (latestLocation && scheduledStops.length && !hasReceivedFirstLocation) {
+                scheduledStops[0].visited = true;
+                hasReceivedFirstLocation = true;
+                renderStopsList();
+                updateDynamicRoute(latestLocation.latitude, latestLocation.longitude);
+            }
+            await setupCamera();
             window.setInterval(() => {
                 analyzeFrame();
                 markCrowdReadingStale();
@@ -280,6 +287,7 @@
                 iconSize: [40, 40], iconAnchor: [20, 20], popupAnchor: [0, -20]
             });
             busMarker = L.marker([20.5937, 78.9629], { title: "My Location", icon: busIcon }).addTo(map);
+            setTimeout(() => map.invalidateSize(), 0);
         }
         
         async function getScheduledStops() {
@@ -297,11 +305,21 @@
                 stopNames.push(busData.destination);
 
                 const uniqueStopNames = stopNames.filter((name, index) => stopNames.findIndex(value => value.trim().toLowerCase() === name.trim().toLowerCase()) === index);
-                const geocodePromises = uniqueStopNames.map(async name => {
-                    try { return { name, features: await getORSGeocode(name) }; }
-                    catch (error) { console.warn(`Could not locate route stop "${name}":`, error); return { name, features: [] }; }
-                });
-                const geocodedResults = await Promise.all(geocodePromises);
+                const geocodedResults = [];
+                for (const name of uniqueStopNames) {
+                    try {
+                        const places = await searchPlaces(name);
+                        geocodedResults.push({
+                            name,
+                            features: places.map(place => ({
+                                geometry: { coordinates: place.coordinates },
+                            })),
+                        });
+                    } catch (error) {
+                        console.warn(`Could not locate route stop "${name}":`, error);
+                        geocodedResults.push({ name, features: [] });
+                    }
+                }
 
                 scheduledStops = geocodedResults.map(({ name, features }) => {
                     if (features && features.length > 0) {
@@ -315,38 +333,38 @@
                     console.warn('Some route stops could not be found:', unresolvedStops.join(', '));
                 }
                 if (!scheduledStops.length) {
-                    stopsListEl.innerHTML = '<li class="route-empty">Could not locate any route stops. Check the saved city names or mapping service key.</li>';
+                    stopsListEl.innerHTML = '<li class="route-empty">Could not locate any route stops. Check the saved city names or try again later.</li>';
                     return;
                 }
 
-                if (scheduledStops.length > 0) {
-                        map.setView([scheduledStops[0].coords[1], scheduledStops[0].coords[0]], 13);
+                if (latestLocation) {
+                    map.setView([latestLocation.latitude, latestLocation.longitude], 14);
+                } else if (scheduledStops.length > 0) {
+                    map.setView([scheduledStops[0].coords[1], scheduledStops[0].coords[0]], 13);
                 }
                 
                 renderStopsList();
             } catch (error) {
                 console.error("Error fetching stop details:", error);
-                stopsListEl.innerHTML = '<li>Error loading route details. Check API key and stop names.</li>';
+                stopsListEl.innerHTML = '<li>Error loading route details. Please reload and try again.</li>';
             }
         }
 
-        async function getORSGeocode(placeName) {
-            const url = `https://api.openrouteservice.org/geocode/search?api_key=${ORS_API_KEY}&text=${encodeURIComponent(placeName)}&boundary.country=IND&size=1`;
-            const response = await fetch(url);
-            if (!response.ok) throw new Error(`Geocoding failed for ${placeName} (${response.status})`);
-            return (await response.json()).features || [];
+        async function searchPlaces(query) {
+            const response = await fetch(`/api/places/search?q=${encodeURIComponent(query)}`);
+            const data = await response.json();
+            if (!response.ok) throw new Error(data.error || 'Place search failed.');
+            return data.features || [];
         }
 
-        async function getORSRoute(coordinates) {
-            const url = `https://api.openrouteservice.org/v2/directions/driving-car/geojson`;
-            const body = JSON.stringify({ coordinates: coordinates });
-            const response = await fetch(url, {
-                method: 'POST',
-                headers: { 'Authorization': ORS_API_KEY, 'Content-Type': 'application/json' },
-                body: body
-            });
-            if (!response.ok) throw new Error(`Route calculation failed: ${response.statusText}`);
-            return await response.json();
+        async function getDrivingRoute(coordinates) {
+            const routeCoordinates = coordinates.map(point => point.join(',')).join(';');
+            const response = await fetch(
+                `/api/routes/driving?coordinates=${encodeURIComponent(routeCoordinates)}`
+            );
+            const data = await response.json();
+            if (!response.ok) throw new Error(data.error || 'Route calculation failed.');
+            return data;
         }
 
         // --- REAL-TIME TRACKING ---
@@ -360,6 +378,7 @@
         
         function handleLocationUpdate(position) {
             const { latitude, longitude } = position.coords;
+            latestLocation = { latitude, longitude };
             if (!hasReceivedFirstLocation && scheduledStops.length) {
                 scheduledStops[0].visited = true;
                 hasReceivedFirstLocation = true;
@@ -367,7 +386,10 @@
             }
             locationInfoEl.innerHTML = `<strong>Location:</strong> ${latitude.toFixed(4)}, ${longitude.toFixed(4)}`;
             busMarker.setLatLng([latitude, longitude]);
+            if (!lastUpdateTime) map.setView([latitude, longitude], 14);
+            else map.panTo([latitude, longitude]);
             getWeather(latitude, longitude);
+            updateSupabase();
             
             if (scheduledStops.length > 0 && !isUpdatingRoute) {
                 updateDynamicRoute(latitude, longitude);
@@ -403,7 +425,7 @@
                 }
                 const orderedStops = remainingStops.filter(stop => stop !== destination);
                 const waypoints = [[currentLon, currentLat], ...orderedStops.map(stop => stop.coords), destination.coords];
-                const routeData = await getORSRoute(waypoints);
+                const routeData = await getDrivingRoute(waypoints);
                 if (!routeData.features || !routeData.features.length) throw new Error('Directions service returned no route geometry.');
                 const summary = routeData.features[0].properties.summary;
                 destinationInfoEl.innerHTML = `<strong>Destination:</strong> ${(summary.distance / 1000).toFixed(2)} km away`;
@@ -417,7 +439,9 @@
                 routePolyline = L.geoJSON(routeData, { style: { color: '#4f46e5', weight: 5 } }).addTo(map);
             } catch (error) {
                 console.error("Failed to update route:", error);
-                upcomingStopInfoEl.textContent = "Could not calculate route.";
+                destinationInfoEl.textContent = 'Destination: Route unavailable';
+                etaInfoEl.textContent = 'ETA: Unavailable';
+                upcomingStopInfoEl.textContent = error.message || 'Could not calculate route.';
             } finally {
                 isUpdatingRoute = false;
             }
@@ -459,11 +483,14 @@
         
         async function getWeather(lat, lon) {
             try {
+                if (!OPENWEATHER_API_KEY) throw new Error('Weather service is not configured.');
                 const url = `https://api.openweathermap.org/data/2.5/weather?lat=${lat}&lon=${lon}&appid=${OPENWEATHER_API_KEY}&units=metric`;
                 const response = await fetch(url);
                 const data = await response.json();
                 if (data.weather) {
                     weatherInfoEl.innerHTML = `<strong>Weather:</strong> ${data.main.temp}°C, ${data.weather[0].description}`;
+                } else {
+                    weatherInfoEl.innerHTML = '<strong>Weather:</strong> Could not fetch.';
                 }
             } catch (error) {
                 weatherInfoEl.innerHTML = `<strong>Weather:</strong> Could not fetch.`;
@@ -544,9 +571,11 @@
 
         // --- SUPABASE UPDATES ---
         async function updateSupabase() {
+            if (!latestLocation || isUpdatingSupabase || Date.now() - lastSupabaseUpdateAt < 30000) return;
+            isUpdatingSupabase = true;
+            lastSupabaseUpdateAt = Date.now();
             try {
-                const position = await new Promise((resolve, reject) => navigator.geolocation.getCurrentPosition(resolve, reject, {enableHighAccuracy: true, timeout: 5000}));
-                const { latitude, longitude } = position.coords;
+                const { latitude, longitude } = latestLocation;
                 
                 const dataToUpdate = {
                     objectId: loggedInBus.objectId,
@@ -570,7 +599,13 @@
                 updateStatusEl.textContent = `Supabase updated at ${lastUpdateTime.toLocaleTimeString()}`;
             } catch (error) {
                 console.error("Supabase update failed:", error);
-                updateStatusEl.textContent = "Supabase update failed.";
+                const message = error.message || 'Unknown error.';
+                const reauthenticationHint = message.includes('Sign in as an administrator')
+                    ? ' Sign out and sign in again to refresh the driver session.'
+                    : '';
+                updateStatusEl.textContent = `Supabase update failed: ${message}${reauthenticationHint}`;
+            } finally {
+                isUpdatingSupabase = false;
             }
         }
         

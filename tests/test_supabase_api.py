@@ -253,6 +253,18 @@ class SupabaseApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 503)
         self.assertIn("SUPABASE_URL", response.get_json()["error"])
 
+    def test_supabase_rejection_points_to_schema_and_render_logs(self):
+        with patch.object(
+            transit_app,
+            "_supabase_request",
+            side_effect=transit_app.SupabaseRequestError("Supabase rejected the request."),
+        ):
+            response = self.client.get("/api/buses/search?busNumber=101")
+
+        self.assertEqual(response.status_code, 502)
+        self.assertIn("Render logs", response.get_json()["error"])
+        self.assertIn("supabase/schema.sql", response.get_json()["error"])
+
     def test_passenger_auth_requires_anon_key(self):
         transit_app.SUPABASE_ANON_KEY = ""
         response = self.client.post(
@@ -303,6 +315,7 @@ class SupabaseApiTests(unittest.TestCase):
         provider_response = Mock(json=Mock(return_value={
             "routes": [{
                 "distance": 12500,
+                "duration": 900,
                 "geometry": {
                     "type": "LineString",
                     "coordinates": [[79.4, 13.6], [79.5, 13.7]],
@@ -324,8 +337,34 @@ class SupabaseApiTests(unittest.TestCase):
             response.get_json()["features"][0]["properties"]["summary"]["distance"],
             12500,
         )
+        self.assertEqual(
+            response.get_json()["features"][0]["properties"]["summary"]["duration"],
+            900,
+        )
         self.assertIn(
             "79.4,13.6;79.5,13.7",
+            provider.call_args.args[0],
+        )
+
+    def test_driving_route_supports_multiple_waypoints(self):
+        provider_response = Mock(json=Mock(return_value={
+            "routes": [{
+                "distance": 25000,
+                "duration": 1800,
+                "geometry": {
+                    "type": "LineString",
+                    "coordinates": [[79.4, 13.6], [79.45, 13.65], [79.5, 13.7]],
+                },
+            }],
+        }))
+        with patch.object(transit_app.requests, "get", return_value=provider_response) as provider:
+            response = self.client.get(
+                "/api/routes/driving?coordinates=79.4%2C13.6%3B79.45%2C13.65%3B79.5%2C13.7"
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(
+            "79.4,13.6;79.45,13.65;79.5,13.7",
             provider.call_args.args[0],
         )
 
@@ -351,6 +390,20 @@ class SupabaseApiTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 502)
         self.assertIn("invalid response", response.get_json()["error"])
+
+    def test_driving_route_reports_osrm_no_route(self):
+        provider_response = Mock(json=Mock(return_value={
+            "code": "NoRoute",
+            "routes": None,
+        }))
+        with patch.object(transit_app.requests, "get", return_value=provider_response):
+            response = self.client.get(
+                "/api/routes/driving?startLon=79.4&startLat=13.6"
+                "&endLon=79.5&endLat=13.7"
+            )
+
+        self.assertEqual(response.status_code, 404)
+        self.assertIn("No driving route", response.get_json()["error"])
 
 
 if __name__ == "__main__":

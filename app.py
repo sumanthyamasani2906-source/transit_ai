@@ -240,7 +240,12 @@ def _api_error(error):
         app.logger.exception("Could not reach Supabase")
         return jsonify({"error": "Could not reach Supabase. Check the server configuration and network."}), 502
     if isinstance(error, SupabaseRequestError):
-        return jsonify({"error": str(error)}), 502
+        return jsonify({
+            "error": (
+                "Supabase rejected the request. Check the Render logs for the provider response; "
+                "if it reports missing columns, rerun supabase/schema.sql in Supabase."
+            ),
+        }), 502
     if isinstance(error, ValueError):
         return jsonify({"error": str(error)}), 400
     raise error
@@ -316,25 +321,35 @@ def place_search_api():
 
 @app.route('/api/routes/driving')
 def driving_route_api():
+    coordinates_query = request.args.get('coordinates')
     try:
-        start_lon = float(request.args['startLon'])
-        start_lat = float(request.args['startLat'])
-        end_lon = float(request.args['endLon'])
-        end_lat = float(request.args['endLat'])
+        if coordinates_query:
+            coordinate_pairs = []
+            for pair in coordinates_query.split(';'):
+                values = pair.split(',')
+                if len(values) != 2:
+                    raise ValueError
+                coordinate_pairs.append((float(values[0]), float(values[1])))
+            if len(coordinate_pairs) < 2 or len(coordinate_pairs) > 52:
+                raise ValueError
+        else:
+            coordinate_pairs = [
+                (float(request.args['startLon']), float(request.args['startLat'])),
+                (float(request.args['endLon']), float(request.args['endLat'])),
+            ]
     except (KeyError, TypeError, ValueError):
-        return jsonify({'error': 'Valid start and destination coordinates are required.'}), 400
+        return jsonify({'error': 'Provide 2 to 52 valid route coordinates.'}), 400
 
-    coordinates = (start_lon, start_lat, end_lon, end_lat)
-    if not all(math.isfinite(value) for value in coordinates):
+    if not all(math.isfinite(value) for pair in coordinate_pairs for value in pair):
         return jsonify({'error': 'Coordinates must be finite numbers.'}), 400
-    if not (-180 <= start_lon <= 180 and -180 <= end_lon <= 180
-            and -90 <= start_lat <= 90 and -90 <= end_lat <= 90):
+    if not all(-180 <= lon <= 180 and -90 <= lat <= 90 for lon, lat in coordinate_pairs):
         return jsonify({'error': 'Coordinates are outside the valid map range.'}), 400
 
     try:
+        route_coordinates = ';'.join(f'{lon},{lat}' for lon, lat in coordinate_pairs)
         response = requests.get(
             f"https://router.project-osrm.org/route/v1/driving/"
-            f"{start_lon},{start_lat};{end_lon},{end_lat}",
+            f"{route_coordinates}",
             params={'overview': 'full', 'geometries': 'geojson', 'steps': 'false'},
             timeout=30,
         )
@@ -348,6 +363,8 @@ def driving_route_api():
         return jsonify({'error': 'The route service returned an invalid response.'}), 502
 
     routes = result.get('routes') if isinstance(result, dict) else None
+    if isinstance(result, dict) and result.get('code') == 'NoRoute':
+        return jsonify({'error': 'No driving route was found between those locations.'}), 404
     if not isinstance(routes, list):
         app.logger.error("Driving route service returned an invalid routes list")
         return jsonify({'error': 'The route service returned an invalid response.'}), 502
@@ -356,28 +373,37 @@ def driving_route_api():
     route = routes[0]
     geometry = route.get('geometry') if isinstance(route, dict) else None
     distance = route.get('distance') if isinstance(route, dict) else None
+    duration = route.get('duration') if isinstance(route, dict) else None
     if (
         not isinstance(geometry, dict)
         or geometry.get('type') != 'LineString'
         or not isinstance(geometry.get('coordinates'), list)
         or len(geometry['coordinates']) < 2
+        or any(
+            not isinstance(point, list)
+            or len(point) < 2
+            or not all(isinstance(value, (int, float)) and math.isfinite(value) for value in point[:2])
+            or not (-180 <= point[0] <= 180 and -90 <= point[1] <= 90)
+            for point in geometry['coordinates']
+        )
     ):
         app.logger.error("Driving route service returned invalid route geometry")
         return jsonify({'error': 'The route service returned an invalid response.'}), 502
     try:
         distance = float(distance)
+        duration = float(duration)
     except (TypeError, ValueError):
-        app.logger.error("Driving route service returned an invalid route distance")
+        app.logger.error("Driving route service returned invalid route metrics")
         return jsonify({'error': 'The route service returned an invalid response.'}), 502
-    if not math.isfinite(distance) or distance < 0:
-        app.logger.error("Driving route service returned an invalid route distance")
+    if not math.isfinite(distance) or distance < 0 or not math.isfinite(duration) or duration < 0:
+        app.logger.error("Driving route service returned invalid route metrics")
         return jsonify({'error': 'The route service returned an invalid response.'}), 502
     return jsonify({
         'type': 'FeatureCollection',
         'features': [{
             'type': 'Feature',
             'geometry': geometry,
-            'properties': {'summary': {'distance': distance}},
+            'properties': {'summary': {'distance': distance, 'duration': duration}},
         }],
     })
 

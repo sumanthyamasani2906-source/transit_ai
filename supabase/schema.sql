@@ -21,6 +21,14 @@ create table if not exists public.buses (
     updated_at timestamptz not null default now()
 );
 
+alter table public.buses add column if not exists current_lat double precision;
+alter table public.buses add column if not exists current_lon double precision;
+alter table public.buses add column if not exists available_seats integer;
+alter table public.buses add column if not exists total_seats integer;
+alter table public.buses add column if not exists visible_people_count integer;
+alter table public.buses add column if not exists crowd_level text;
+alter table public.buses add column if not exists weather text;
+
 alter table public.buses enable row level security;
 
 create or replace function public.set_bus_updated_at()
