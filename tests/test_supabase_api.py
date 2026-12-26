@@ -12,16 +12,22 @@ class SupabaseApiTests(unittest.TestCase):
         self.original_key = transit_app.SUPABASE_SERVICE_ROLE_KEY
         self.original_anon_key = transit_app.SUPABASE_ANON_KEY
         self.original_admin_emails = transit_app.ADMIN_EMAILS
+        self.original_place_search_cache = transit_app._place_search_cache
+        self.original_last_place_search_at = transit_app._last_place_search_at
         transit_app.SUPABASE_URL = "https://example.supabase.co"
         transit_app.SUPABASE_SERVICE_ROLE_KEY = "test-service-key"
         transit_app.SUPABASE_ANON_KEY = "test-anon-key"
         transit_app.ADMIN_EMAILS = {"admin@example.com"}
+        transit_app._place_search_cache = {}
+        transit_app._last_place_search_at = 0.0
 
     def tearDown(self):
         transit_app.SUPABASE_URL = self.original_url
         transit_app.SUPABASE_SERVICE_ROLE_KEY = self.original_key
         transit_app.SUPABASE_ANON_KEY = self.original_anon_key
         transit_app.ADMIN_EMAILS = self.original_admin_emails
+        transit_app._place_search_cache = self.original_place_search_cache
+        transit_app._last_place_search_at = self.original_last_place_search_at
 
     def test_landing_page_uses_transitai_brand_without_removed_intro(self):
         response = self.client.get("/")
@@ -255,6 +261,96 @@ class SupabaseApiTests(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 503)
         self.assertIn("SUPABASE_ANON_KEY", response.get_json()["error"])
+
+    def test_place_search_rejects_short_queries_without_calling_provider(self):
+        with patch.object(transit_app.requests, "get") as provider:
+            response = self.client.get("/api/places/search?q=IN")
+
+        self.assertEqual(response.status_code, 400)
+        provider.assert_not_called()
+
+    def test_place_search_normalizes_nominatim_results(self):
+        provider_response = Mock(json=Mock(return_value=[{
+            "name": "Tirupati",
+            "display_name": "Tirupati, Andhra Pradesh, India",
+            "lon": "79.4192",
+            "lat": "13.6288",
+        }]))
+        with patch.object(transit_app.requests, "get", return_value=provider_response) as provider:
+            response = self.client.get("/api/places/search?q=Tirupati")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_json()["features"], [{
+            "name": "Tirupati",
+            "label": "Tirupati, Andhra Pradesh, India",
+            "coordinates": [79.4192, 13.6288],
+        }])
+        self.assertEqual(
+            provider.call_args.args[0],
+            "https://nominatim.openstreetmap.org/search",
+        )
+        self.assertEqual(provider.call_args.kwargs["params"]["countrycodes"], "in")
+
+    def test_place_search_reports_malformed_provider_response(self):
+        provider_response = Mock(json=Mock(return_value={"error": "unexpected"}))
+        with patch.object(transit_app.requests, "get", return_value=provider_response):
+            response = self.client.get("/api/places/search?q=Tirupati")
+
+        self.assertEqual(response.status_code, 502)
+        self.assertIn("invalid response", response.get_json()["error"])
+
+    def test_driving_route_normalizes_osrm_result(self):
+        provider_response = Mock(json=Mock(return_value={
+            "routes": [{
+                "distance": 12500,
+                "geometry": {
+                    "type": "LineString",
+                    "coordinates": [[79.4, 13.6], [79.5, 13.7]],
+                },
+            }],
+        }))
+        with patch.object(transit_app.requests, "get", return_value=provider_response) as provider:
+            response = self.client.get(
+                "/api/routes/driving?startLon=79.4&startLat=13.6"
+                "&endLon=79.5&endLat=13.7"
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.get_json()["features"][0]["geometry"]["coordinates"],
+            [[79.4, 13.6], [79.5, 13.7]],
+        )
+        self.assertEqual(
+            response.get_json()["features"][0]["properties"]["summary"]["distance"],
+            12500,
+        )
+        self.assertIn(
+            "79.4,13.6;79.5,13.7",
+            provider.call_args.args[0],
+        )
+
+    def test_driving_route_rejects_invalid_coordinates_without_calling_provider(self):
+        with patch.object(transit_app.requests, "get") as provider:
+            response = self.client.get(
+                "/api/routes/driving?startLon=200&startLat=13.6"
+                "&endLon=79.5&endLat=13.7"
+            )
+
+        self.assertEqual(response.status_code, 400)
+        provider.assert_not_called()
+
+    def test_driving_route_reports_malformed_provider_response(self):
+        provider_response = Mock(json=Mock(return_value={
+            "routes": [{"distance": 1000, "geometry": {"type": "Point", "coordinates": []}}],
+        }))
+        with patch.object(transit_app.requests, "get", return_value=provider_response):
+            response = self.client.get(
+                "/api/routes/driving?startLon=79.4&startLat=13.6"
+                "&endLon=79.5&endLat=13.7"
+            )
+
+        self.assertEqual(response.status_code, 502)
+        self.assertIn("invalid response", response.get_json()["error"])
 
 
 if __name__ == "__main__":

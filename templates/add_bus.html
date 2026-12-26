@@ -121,12 +121,18 @@
                         <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
                             <div class="relative">
                                 <label for="source" class="block text-sm font-bold text-gray-700 mb-2">Source</label>
-                                <input type="text" id="source" placeholder="Type a city or town name" class="shadow border rounded-lg w-full py-3 px-4" autocomplete="off" required>
+                                <div class="flex gap-2">
+                                    <input type="text" id="source" placeholder="Type a city or town name" class="shadow border rounded-lg w-full py-3 px-4" autocomplete="off" required>
+                                    <button type="button" id="source-search-button" class="rounded-lg bg-blue-600 px-4 font-semibold text-white hover:bg-blue-700">Find</button>
+                                </div>
                                 <div id="source-suggestions" class="autocomplete-items"></div>
                             </div>
                             <div class="relative">
                                 <label for="destination" class="block text-sm font-bold text-gray-700 mb-2">Destination</label>
-                                <input type="text" id="destination" placeholder="Type a city or town name" class="shadow border rounded-lg w-full py-3 px-4" autocomplete="off" required>
+                                <div class="flex gap-2">
+                                    <input type="text" id="destination" placeholder="Type a city or town name" class="shadow border rounded-lg w-full py-3 px-4" autocomplete="off" required>
+                                    <button type="button" id="destination-search-button" class="rounded-lg bg-blue-600 px-4 font-semibold text-white hover:bg-blue-700">Find</button>
+                                </div>
                                 <div id="destination-suggestions" class="autocomplete-items"></div>
                             </div>
                         </div>
@@ -139,7 +145,10 @@
                              <!-- Add new stop -->
                             <div class="relative mb-4">
                                 <label for="add-stop" class="block text-sm font-bold text-gray-700 mb-2">Add a Stop Manually</label>
-                                <input type="text" id="add-stop" placeholder="Search to add or correct a stop" class="shadow border rounded-lg w-full py-3 px-4" autocomplete="off">
+                                <div class="flex gap-2">
+                                    <input type="text" id="add-stop" placeholder="Type a place name" class="shadow border rounded-lg w-full py-3 px-4" autocomplete="off">
+                                    <button type="button" id="add-stop-search-button" class="rounded-lg bg-blue-600 px-4 font-semibold text-white hover:bg-blue-700">Find</button>
+                                </div>
                                 <div id="add-stop-suggestions" class="autocomplete-items"></div>
                                 <p id="add-stop-message" class="text-xs text-gray-500 mt-1 h-4"></p>
                             </div>
@@ -181,26 +190,23 @@
 
     <script src="{{ url_for('static', filename='js/bus-api.js') }}"></script>
     <script>
-        // --- CONFIGURATION ---
-        // IMPORTANT: Replace with your credentials
-        const ORS_API_KEY = {{ ORS_API_KEY|tojson }};
-
         // --- INITIALIZATION ---
 
-        // Map setup, centered on India
+        // Map setup, centered on India until the first place is selected.
         const map = L.map('map').setView([20.5937, 78.9629], 5);
         L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
             attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
         }).addTo(map);
+        setTimeout(() => map.invalidateSize(), 0);
 
         // --- STATE MANAGEMENT ---
         let sourceCoords, destinationCoords;
         let routeLayer;
         let routeGeometry = []; // To store the route line for validation
         let intermediateStops = []; // Array to hold {name, coords}
-        let autocompleteTimers = new WeakMap();
-        let autocompleteRequests = new WeakMap();
         let routeRequestId = 0;
+        let sourceMarker;
+        let destinationMarker;
 
         // --- DOM ELEMENTS ---
         const sourceInput = document.getElementById('source');
@@ -213,154 +219,158 @@
         const stopsPlaceholder = document.getElementById('stops-placeholder');
 
         // --- API HELPERS ---
-        async function getORSAutocomplete(query, layers = 'locality') {
-            if (query.length < 3) return [];
-            const url = `https://api.openrouteservice.org/geocode/autocomplete?api_key=${ORS_API_KEY}&text=${encodeURIComponent(query)}&boundary.country=IND&layers=${encodeURIComponent(layers)}`;
-            try {
-                const response = await fetch(url);
-                if (!response.ok) throw new Error(`Destination search failed (${response.status}). Check the mapping API key or quota.`);
-                const data = await response.json();
-                return data.features || [];
-            } catch (error) {
-                console.error('ORS Autocomplete Error:', error);
-                throw error;
-            }
+        async function searchPlaces(query) {
+            const response = await fetch(`/api/places/search?q=${encodeURIComponent(query)}`);
+            const data = await response.json();
+            if (!response.ok) throw new Error(data.error || 'Place search failed.');
+            return data.features || [];
         }
 
-        async function getORSRoute(start, end) {
+        async function getDrivingRoute(start, end) {
             routeMessage.textContent = 'Calculating route...';
-            const url = 'https://api.openrouteservice.org/v2/directions/driving-car/geojson';
-            const body = JSON.stringify({ coordinates: [start, end] });
             try {
-                const response = await fetch(url, {
-                    method: 'POST',
-                    headers: {
-                        'Authorization': ORS_API_KEY,
-                        'Content-Type': 'application/json'
-                    },
-                    body: body
-                });
+                const response = await fetch(
+                    `/api/routes/driving?startLon=${encodeURIComponent(start[0])}` +
+                    `&startLat=${encodeURIComponent(start[1])}` +
+                    `&endLon=${encodeURIComponent(end[0])}&endLat=${encodeURIComponent(end[1])}`
+                );
                 const data = await response.json();
-                if (!response.ok) throw new Error(data.error?.message || `Directions service returned ${response.status}`);
-                if (data.features && data.features.length > 0) {
-                    return data;
-                }
-                throw new Error('No route found');
+                if (!response.ok) throw new Error(data.error || 'Could not calculate the route.');
+                return data;
             } catch (error) {
-                console.error('ORS Route Error:', error);
-                routeMessage.textContent = 'Could not calculate the route.';
+                console.error('Route calculation failed:', error);
+                routeMessage.textContent = error.message || 'Could not calculate the route.';
                 return null;
-            }
-        }
-
-        async function getPlacesAlongRoute(routeGeoJSON) {
-            routeMessage.textContent = 'Finding places along route...';
-            const url = 'https://api.openrouteservice.org/pois';
-            const body = JSON.stringify({
-                request: 'pois',
-                geometry: {
-                    geojson: routeGeoJSON,
-                    buffer: 2000 // Search within 2km on each side of the route
-                },
-                filters: {
-                    // Category IDs for City, Town, Village, Hamlet
-                    category_ids: [565, 566, 567, 568] 
-                },
-                limit: 50 // Limit the number of results to avoid clutter
-            });
-
-            try {
-                const response = await fetch(url, {
-                    method: 'POST',
-                    headers: {
-                        'Authorization': ORS_API_KEY,
-                        'Content-Type': 'application/json'
-                    },
-                    body: body
-                });
-                const data = await response.json();
-                if (data.features && data.features.length > 0) {
-                    const placeNames = new Set();
-                    return data.features.map(feature => {
-                        const name = feature.properties.osm_tags?.name;
-                        if (name && !placeNames.has(name)) {
-                            placeNames.add(name);
-                            return {
-                                name: name,
-                                coords: feature.geometry.coordinates
-                            };
-                        }
-                        return null;
-                    }).filter(Boolean); // Filter out nulls (places without names)
-                }
-                return [];
-            } catch (error) {
-                console.error('ORS POI Error:', error);
-                routeMessage.textContent = 'Could not find places along the route.';
-                return [];
             }
         }
 
 
         // --- UI & EVENT HANDLERS ---
-        function setupAutocomplete(inputEl, suggestionsEl, onSelect, layers) {
-            inputEl.addEventListener('input', (e) => {
-                const query = e.target.value.trim();
-                const requestId = (autocompleteRequests.get(inputEl) || 0) + 1;
-                autocompleteRequests.set(inputEl, requestId);
-                if (inputEl === sourceInput) sourceCoords = null;
-                if (inputEl === destinationInput) destinationCoords = null;
-                routeRequestId++;
-                routeGeometry = [];
-                intermediateStops = [];
-                stopsManagementDiv.classList.add('hidden');
-                stopsPlaceholder.classList.remove('hidden');
-                if (routeLayer) map.removeLayer(routeLayer);
-                routeMessage.textContent = '';
-                suggestionsEl.innerHTML = '';
-                clearTimeout(autocompleteTimers.get(inputEl));
-                if (query.length < 3) return;
-                autocompleteTimers.set(inputEl, setTimeout(async () => {
-                    let suggestions;
-                    try {
-                        suggestions = await getORSAutocomplete(query, layers);
-                    } catch (error) {
-                        if (autocompleteRequests.get(inputEl) === requestId) {
-                            suggestionsEl.innerHTML = '<div class="autocomplete-empty">Destination search is unavailable. Check the mapping key or quota.</div>';
-                        }
+        function focusMapOn(coords) {
+            map.setView([coords[1], coords[0]], 12);
+        }
+
+        function resetRouteForEndpointChange() {
+            routeRequestId++;
+            routeGeometry = [];
+            intermediateStops = [];
+            if (routeLayer) {
+                map.removeLayer(routeLayer);
+                routeLayer = null;
+            }
+            stopsManagementDiv.classList.add('hidden');
+            stopsPlaceholder.classList.remove('hidden');
+            routeMessage.textContent = '';
+        }
+
+        function showSearchMessage(suggestionsEl, message) {
+            suggestionsEl.replaceChildren();
+            const messageEl = document.createElement('div');
+            messageEl.className = 'autocomplete-empty';
+            messageEl.textContent = message;
+            suggestionsEl.appendChild(messageEl);
+        }
+
+        function setupPlaceSearch(inputEl, suggestionsEl, buttonEl, onSelect) {
+            let requestId = 0;
+            const search = async () => {
+                const query = inputEl.value.trim();
+                const currentRequest = ++requestId;
+                if (query.length < 3) {
+                    showSearchMessage(suggestionsEl, 'Enter at least 3 characters to search.');
+                    return;
+                }
+
+                buttonEl.disabled = true;
+                buttonEl.textContent = 'Searching...';
+                showSearchMessage(suggestionsEl, 'Searching places...');
+                try {
+                    const places = await searchPlaces(query);
+                    if (currentRequest !== requestId || inputEl.value.trim() !== query) return;
+                    suggestionsEl.replaceChildren();
+                    if (!places.length) {
+                        showSearchMessage(suggestionsEl, 'No places found. Try a nearby city or district.');
                         return;
                     }
-                    if (autocompleteRequests.get(inputEl) !== requestId || inputEl.value.trim() !== query) return;
-                    suggestionsEl.innerHTML = '';
-                    if (!suggestions.length) {
-                        suggestionsEl.innerHTML = '<div class="autocomplete-empty">No destinations found. Try a nearby city or district.</div>';
+                    places.forEach(place => {
+                        const resultEl = document.createElement('div');
+                        resultEl.textContent = place.label;
+                        resultEl.addEventListener('click', () => {
+                            inputEl.value = place.name;
+                            suggestionsEl.replaceChildren();
+                            onSelect(place.coordinates, place.name);
+                        });
+                        suggestionsEl.appendChild(resultEl);
+                    });
+                } catch (error) {
+                    if (currentRequest === requestId) {
+                        showSearchMessage(
+                            suggestionsEl,
+                            error.message || 'Place search is unavailable. Please try again.'
+                        );
                     }
-                    suggestions.forEach(feature => {
-                    const div = document.createElement('div');
-                    div.textContent = feature.properties.label;
-                    div.addEventListener('click', () => {
-                        inputEl.value = feature.properties.name;
-                        suggestionsEl.innerHTML = '';
-                        onSelect(feature.geometry.coordinates, feature.properties.name);
-                    });
-                    suggestionsEl.appendChild(div);
-                    });
-                }, 300));
+                } finally {
+                    if (currentRequest === requestId) {
+                        buttonEl.disabled = false;
+                        buttonEl.textContent = 'Find';
+                    }
+                }
+            };
+
+            buttonEl.addEventListener('click', search);
+            inputEl.addEventListener('keydown', event => {
+                if (event.key === 'Enter') {
+                    event.preventDefault();
+                    search();
+                }
             });
-            document.addEventListener('click', (e) => {
-                if (e.target !== inputEl) {
-                    suggestionsEl.innerHTML = '';
+            inputEl.addEventListener('input', () => {
+                requestId++;
+                buttonEl.disabled = false;
+                buttonEl.textContent = 'Find';
+                suggestionsEl.replaceChildren();
+                if (inputEl === sourceInput) {
+                    sourceCoords = null;
+                    if (sourceMarker) {
+                        map.removeLayer(sourceMarker);
+                        sourceMarker = null;
+                    }
+                    resetRouteForEndpointChange();
+                } else if (inputEl === destinationInput) {
+                    destinationCoords = null;
+                    if (destinationMarker) {
+                        map.removeLayer(destinationMarker);
+                        destinationMarker = null;
+                    }
+                    resetRouteForEndpointChange();
+                }
+                const otherCoords = inputEl === sourceInput ? destinationCoords : sourceCoords;
+                if (inputEl !== addStopInput && otherCoords) focusMapOn(otherCoords);
+            });
+            document.addEventListener('click', event => {
+                if (!inputEl.contains(event.target) && !suggestionsEl.contains(event.target)) {
+                    suggestionsEl.replaceChildren();
                 }
             });
         }
 
         function onSourceSelect(coords, name) {
             sourceCoords = coords;
+            if (sourceMarker) map.removeLayer(sourceMarker);
+            const popup = document.createElement('span');
+            popup.textContent = `Source: ${name}`;
+            sourceMarker = L.marker([coords[1], coords[0]]).addTo(map).bindPopup(popup);
+            if (!destinationCoords) focusMapOn(coords);
             if (destinationCoords) fetchAndDrawRoute();
         }
 
         function onDestinationSelect(coords, name) {
             destinationCoords = coords;
+            if (destinationMarker) map.removeLayer(destinationMarker);
+            const popup = document.createElement('span');
+            popup.textContent = `Destination: ${name}`;
+            destinationMarker = L.marker([coords[1], coords[0]]).addTo(map).bindPopup(popup);
+            if (!sourceCoords) focusMapOn(coords);
             if (sourceCoords) fetchAndDrawRoute();
         }
 
@@ -389,62 +399,57 @@
                 return;
             }
             const thisRequest = ++routeRequestId;
-            const routeData = await getORSRoute(sourceCoords, destinationCoords);
+            if (routeLayer) {
+                map.removeLayer(routeLayer);
+                routeLayer = null;
+            }
+            routeGeometry = [];
+            const routeData = await getDrivingRoute(sourceCoords, destinationCoords);
             if (thisRequest !== routeRequestId) return;
             if (routeData) {
-                if (routeLayer) map.removeLayer(routeLayer);
-
                 const routeGeoJSON = routeData.features[0].geometry;
                 routeGeometry = routeGeoJSON.coordinates;
                 routeLayer = L.geoJSON(routeData).addTo(map);
-                map.fitBounds(routeLayer.getBounds());
-
-                const places = await getPlacesAlongRoute(routeGeoJSON);
-                if (thisRequest !== routeRequestId) return;
-                
-                const allPossibleStops = places
-                    .filter(stop => stop.name !== sourceInput.value && stop.name !== destinationInput.value)
-                    .sort((first, second) => routeProgress(first.coords) - routeProgress(second.coords));
-
-                const uniqueStops = [];
-                const seenNames = new Set();
-                allPossibleStops.forEach(stop => {
-                    if (!seenNames.has(stop.name)) {
-                        seenNames.add(stop.name);
-                        uniqueStops.push(stop);
-                    }
-                });
-                intermediateStops = uniqueStops;
-
+                map.fitBounds(routeLayer.getBounds(), { padding: [24, 24], maxZoom: 13 });
                 renderStops();
                 stopsManagementDiv.classList.remove('hidden');
                 stopsPlaceholder.classList.add('hidden');
 
                 const distance = (routeData.features[0].properties.summary.distance / 1000).toFixed(2);
-                routeMessage.textContent = `Route found: ${distance} km. ${places.length} places identified.`;
+                routeMessage.textContent = `Route found: ${distance} km. Add intermediate stops manually.`;
             }
         }
 
         function renderStops() {
-            stopsList.innerHTML = '';
+            stopsList.replaceChildren();
             if (intermediateStops.length === 0) {
-                stopsList.innerHTML = '<li class="text-gray-500">No stops found. Add stops manually.</li>';
+                const emptyItem = document.createElement('li');
+                emptyItem.className = 'text-gray-500';
+                emptyItem.textContent = 'No stops added. Add stops manually.';
+                stopsList.appendChild(emptyItem);
             }
             intermediateStops.forEach((stop, index) => {
                 const li = document.createElement('li');
                 li.className = 'flex justify-between items-center mb-2';
-                li.innerHTML = `<span>${stop.name}</span>
-                                <button type="button" data-index="${index}" class="remove-stop-btn text-red-500 hover:text-red-700 text-sm">Remove</button>`;
+                const name = document.createElement('span');
+                name.textContent = stop.name;
+                const removeButton = document.createElement('button');
+                removeButton.type = 'button';
+                removeButton.dataset.index = index;
+                removeButton.className = 'remove-stop-btn text-red-500 hover:text-red-700 text-sm';
+                removeButton.textContent = 'Remove';
+                li.append(name, removeButton);
                 stopsList.appendChild(li);
             });
         }
         
-        stopsList.addEventListener('click', (e) => {
-            if (e.target.classList.contains('remove-stop-btn')) {
-                const index = parseInt(e.target.dataset.index, 10);
-                intermediateStops.splice(index, 1);
-                renderStops();
-            }
+        stopsList.addEventListener('click', event => {
+            const removeButton = event.target.closest('.remove-stop-btn');
+            if (!removeButton || !stopsList.contains(removeButton)) return;
+            const index = Number(removeButton.dataset.index);
+            if (!Number.isInteger(index) || index < 0 || index >= intermediateStops.length) return;
+            intermediateStops.splice(index, 1);
+            renderStops();
         });
 
         function isPointOnRoute(pointCoords, routeCoords, tolerance = 0.02) {
@@ -540,9 +545,24 @@
             }, 4000);
         }
 
-        setupAutocomplete(sourceInput, document.getElementById('source-suggestions'), onSourceSelect, 'locality');
-        setupAutocomplete(destinationInput, document.getElementById('destination-suggestions'), onDestinationSelect, 'locality');
-        setupAutocomplete(addStopInput, document.getElementById('add-stop-suggestions'), onAddStopSelect, 'locality,venue');
+        setupPlaceSearch(
+            sourceInput,
+            document.getElementById('source-suggestions'),
+            document.getElementById('source-search-button'),
+            onSourceSelect
+        );
+        setupPlaceSearch(
+            destinationInput,
+            document.getElementById('destination-suggestions'),
+            document.getElementById('destination-search-button'),
+            onDestinationSelect
+        );
+        setupPlaceSearch(
+            addStopInput,
+            document.getElementById('add-stop-suggestions'),
+            document.getElementById('add-stop-search-button'),
+            onAddStopSelect
+        );
 
         document.getElementById('admin-logout-button').addEventListener('click', async event => {
             event.preventDefault();

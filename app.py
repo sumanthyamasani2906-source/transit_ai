@@ -5,9 +5,12 @@ import base64
 import binascii
 from functools import wraps
 import hmac
+import math
 import os
 import re # Import the regular expressions module
 import secrets
+import threading
+import time
 from datetime import timedelta
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 import requests
@@ -32,6 +35,9 @@ SUPABASE_SERVICE_ROLE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "")
 SUPABASE_ANON_KEY = os.getenv("SUPABASE_ANON_KEY", "")
 _driver_token_serializer = URLSafeTimedSerializer(app.secret_key, salt="driver-api")
 _person_detector = None
+_place_search_lock = threading.Lock()
+_place_search_cache = {}
+_last_place_search_at = 0.0
 
 
 @app.context_processor
@@ -116,6 +122,72 @@ def _supabase_auth_request(endpoint, payload):
         json=payload,
         timeout=15,
     )
+
+
+def _search_places(query):
+    global _last_place_search_at
+    cache_key = query.casefold()
+    now = time.monotonic()
+    with _place_search_lock:
+        cached = _place_search_cache.get(cache_key)
+        if cached and cached[0] > now:
+            return cached[1]
+
+        wait = 1.0 - (now - _last_place_search_at)
+        if wait > 0:
+            time.sleep(wait)
+        _last_place_search_at = time.monotonic()
+        response = requests.get(
+            "https://nominatim.openstreetmap.org/search",
+            params={
+                "q": query,
+                "format": "jsonv2",
+                "addressdetails": "1",
+                "countrycodes": "in",
+                "limit": "6",
+            },
+            headers={"User-Agent": "TransitAI/1.0 (+https://ai-smart-bus-ofn1.onrender.com)"},
+            timeout=15,
+        )
+        response.raise_for_status()
+        results = response.json()
+        if not isinstance(results, list):
+            raise ValueError("Place search service returned an invalid response")
+
+        places = []
+        for result in results:
+            if not isinstance(result, dict):
+                continue
+            try:
+                coordinates = [float(result["lon"]), float(result["lat"])]
+            except (KeyError, TypeError, ValueError):
+                continue
+            if not all(math.isfinite(value) for value in coordinates):
+                continue
+            if not (-180 <= coordinates[0] <= 180 and -90 <= coordinates[1] <= 90):
+                continue
+            display_name = result.get("display_name")
+            if not isinstance(display_name, str):
+                display_name = ""
+            name = result.get("name")
+            if not isinstance(name, str) or not name:
+                name = display_name.split(",", 1)[0]
+            if not name:
+                continue
+            places.append({
+                "name": name,
+                "label": display_name or name,
+                "coordinates": coordinates,
+            })
+
+        if len(_place_search_cache) >= 300:
+            expired = [key for key, value in _place_search_cache.items() if value[0] <= time.monotonic()]
+            for key in expired:
+                _place_search_cache.pop(key, None)
+            if len(_place_search_cache) >= 300:
+                _place_search_cache.pop(next(iter(_place_search_cache)))
+        _place_search_cache[cache_key] = (time.monotonic() + 600, places)
+        return places
 
 
 def _bus_from_database(row):
@@ -225,6 +297,91 @@ def user():
         authenticated=bool(session.get('passenger_id')),
         passenger_email=session.get('passenger_email', ''),
     )
+
+
+@app.route('/api/places/search')
+def place_search_api():
+    query = request.args.get('q', '').strip()
+    if len(query) < 3 or len(query) > 120:
+        return jsonify({'error': 'Enter a place name between 3 and 120 characters.'}), 400
+    try:
+        return jsonify({'features': _search_places(query)})
+    except requests.RequestException:
+        app.logger.exception("Could not reach OpenStreetMap place search")
+        return jsonify({'error': 'Place search is temporarily unavailable. Please try again.'}), 502
+    except (TypeError, ValueError):
+        app.logger.exception("OpenStreetMap place search returned an invalid response")
+        return jsonify({'error': 'The place search service returned an invalid response.'}), 502
+
+
+@app.route('/api/routes/driving')
+def driving_route_api():
+    try:
+        start_lon = float(request.args['startLon'])
+        start_lat = float(request.args['startLat'])
+        end_lon = float(request.args['endLon'])
+        end_lat = float(request.args['endLat'])
+    except (KeyError, TypeError, ValueError):
+        return jsonify({'error': 'Valid start and destination coordinates are required.'}), 400
+
+    coordinates = (start_lon, start_lat, end_lon, end_lat)
+    if not all(math.isfinite(value) for value in coordinates):
+        return jsonify({'error': 'Coordinates must be finite numbers.'}), 400
+    if not (-180 <= start_lon <= 180 and -180 <= end_lon <= 180
+            and -90 <= start_lat <= 90 and -90 <= end_lat <= 90):
+        return jsonify({'error': 'Coordinates are outside the valid map range.'}), 400
+
+    try:
+        response = requests.get(
+            f"https://router.project-osrm.org/route/v1/driving/"
+            f"{start_lon},{start_lat};{end_lon},{end_lat}",
+            params={'overview': 'full', 'geometries': 'geojson', 'steps': 'false'},
+            timeout=30,
+        )
+        response.raise_for_status()
+        result = response.json()
+    except requests.RequestException:
+        app.logger.exception("Could not reach the driving route service")
+        return jsonify({'error': 'Route calculation is temporarily unavailable. Please try again.'}), 502
+    except ValueError:
+        app.logger.exception("Driving route service returned invalid JSON")
+        return jsonify({'error': 'The route service returned an invalid response.'}), 502
+
+    routes = result.get('routes') if isinstance(result, dict) else None
+    if not isinstance(routes, list):
+        app.logger.error("Driving route service returned an invalid routes list")
+        return jsonify({'error': 'The route service returned an invalid response.'}), 502
+    if not routes:
+        return jsonify({'error': 'No driving route was found between those locations.'}), 404
+    route = routes[0]
+    geometry = route.get('geometry') if isinstance(route, dict) else None
+    distance = route.get('distance') if isinstance(route, dict) else None
+    if (
+        not isinstance(geometry, dict)
+        or geometry.get('type') != 'LineString'
+        or not isinstance(geometry.get('coordinates'), list)
+        or len(geometry['coordinates']) < 2
+    ):
+        app.logger.error("Driving route service returned invalid route geometry")
+        return jsonify({'error': 'The route service returned an invalid response.'}), 502
+    try:
+        distance = float(distance)
+    except (TypeError, ValueError):
+        app.logger.error("Driving route service returned an invalid route distance")
+        return jsonify({'error': 'The route service returned an invalid response.'}), 502
+    if not math.isfinite(distance) or distance < 0:
+        app.logger.error("Driving route service returned an invalid route distance")
+        return jsonify({'error': 'The route service returned an invalid response.'}), 502
+    return jsonify({
+        'type': 'FeatureCollection',
+        'features': [{
+            'type': 'Feature',
+            'geometry': geometry,
+            'properties': {'summary': {'distance': distance}},
+        }],
+    })
+
+
 @app.route('/admin_dashboard')
 @app.route('/bus')
 @admin_required

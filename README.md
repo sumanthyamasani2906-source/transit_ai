@@ -65,10 +65,10 @@ Bus records and live bus updates are stored in Supabase. Create a Supabase proje
 * `SUPABASE_URL` – the project URL.
 * `SUPABASE_SERVICE_ROLE_KEY` – the project service-role key. Keep it private; never add it to browser code or commit it.
 * `SUPABASE_ANON_KEY` – the project's anon or publishable API key, used by Flask for passenger and administrator authentication.
-* `ORS_API_KEY` – OpenRouteService key used by route and stop lookups.
+* `ORS_API_KEY` – OpenRouteService key used for passenger and driver map lookups.
 * `OPENWEATHER_API_KEY` – OpenWeather key used by the driver dashboard.
 
-Set the required values in your local environment and in the Render service's environment settings. The service-role key is used only by Flask; row-level security is enabled on the `buses` table, and the browser accesses bus data through Flask's API. Route/weather keys are injected into the pages at runtime for their browser-based API requests; restrict those keys to the required APIs and your domains. The new database starts empty; add buses through the administrator portal after configuring Supabase. Driver passwords are stored as hashes.
+Set the required values in your local environment and in the Render service's environment settings. The service-role key is used only by Flask; row-level security is enabled on the `buses` table, and the browser accesses bus data through Flask's API. Route/weather keys are injected into the pages at runtime for their browser-based API requests; restrict those keys to the required APIs and your domains. The administrator route editor uses OpenStreetMap Nominatim for explicit place searches and OSRM for driving routes, so it does not require an OpenRouteService key. The new database starts empty; add buses through the administrator portal after configuring Supabase. Driver passwords are stored as hashes.
 
 ### Passenger accounts
 
