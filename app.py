@@ -11,7 +11,8 @@ import re # Import the regular expressions module
 import secrets
 import threading
 import time
-from datetime import timedelta
+import uuid
+from datetime import datetime, timedelta, timezone
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 import requests
 from werkzeug.security import check_password_hash, generate_password_hash
@@ -77,11 +78,25 @@ class SupabaseRequestError(Exception):
     pass
 
 
+class SupabaseConflict(Exception):
+    pass
+
+
 class SupabaseAuthNotConfigured(Exception):
     pass
 
 
-def _supabase_request(method, *, params=None, payload=None):
+SUPABASE_TABLES = frozenset({
+    "buses",
+    "bus_schedules",
+    "passenger_bookings",
+    "booking_seats",
+})
+
+
+def _supabase_table_request(table, method, *, params=None, payload=None):
+    if table not in SUPABASE_TABLES:
+        raise ValueError("Unsupported Supabase table.")
     if not SUPABASE_URL or not SUPABASE_SERVICE_ROLE_KEY:
         raise SupabaseNotConfigured
 
@@ -95,17 +110,49 @@ def _supabase_request(method, *, params=None, payload=None):
 
     response = requests.request(
         method,
-        f"{SUPABASE_URL}/rest/v1/buses",
+        f"{SUPABASE_URL}/rest/v1/{table}",
         headers=headers,
         params=params,
         json=payload,
         timeout=15,
     )
+    if response.status_code == 409:
+        raise SupabaseConflict
     if not response.ok:
         app.logger.error("Supabase returned HTTP %s: %s", response.status_code, response.text)
         raise SupabaseRequestError("Supabase rejected the request.")
     if response.status_code == 204 or not response.content:
         return []
+    return response.json()
+
+
+def _supabase_request(method, *, params=None, payload=None):
+    return _supabase_table_request("buses", method, params=params, payload=payload)
+
+
+def _supabase_rpc_request(function_name, payload):
+    if function_name != "reserve_bus_seats":
+        raise ValueError("Unsupported Supabase function.")
+    if not SUPABASE_URL or not SUPABASE_SERVICE_ROLE_KEY:
+        raise SupabaseNotConfigured
+
+    response = requests.post(
+        f"{SUPABASE_URL}/rest/v1/rpc/{function_name}",
+        headers={
+            "apikey": SUPABASE_SERVICE_ROLE_KEY,
+            "Authorization": f"Bearer {SUPABASE_SERVICE_ROLE_KEY}",
+            "Content-Type": "application/json",
+        },
+        json=payload,
+        timeout=15,
+    )
+    if response.status_code == 409:
+        raise SupabaseConflict
+    if not response.ok:
+        app.logger.error("Supabase RPC returned HTTP %s: %s", response.status_code, response.text)
+        raise SupabaseRequestError("Supabase rejected the reservation request.")
+    if response.status_code == 204 or not response.content:
+        return None
     return response.json()
 
 
@@ -329,6 +376,8 @@ def _is_driver_authorized(bus_id):
 def _api_error(error):
     if isinstance(error, SupabaseNotConfigured):
         return jsonify({"error": "Supabase is not configured. Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY."}), 503
+    if isinstance(error, SupabaseConflict):
+        return jsonify({"error": "The requested resource changed or is no longer available. Refresh and try again."}), 409
     if isinstance(error, requests.RequestException):
         app.logger.exception("Could not reach Supabase")
         return jsonify({"error": "Could not reach Supabase. Check the server configuration and network."}), 502
@@ -342,6 +391,151 @@ def _api_error(error):
     if isinstance(error, ValueError):
         return jsonify({"error": str(error)}), 400
     raise error
+
+
+def _parse_iso_timestamp(value):
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError("A timestamp is required.")
+    normalized = value.strip()
+    if normalized.endswith("Z"):
+        normalized = f"{normalized[:-1]}+00:00"
+    try:
+        parsed = datetime.fromisoformat(normalized)
+    except ValueError as error:
+        raise ValueError("Use a valid ISO 8601 timestamp.") from error
+    if parsed.tzinfo is None:
+        raise ValueError("Timestamps must include a timezone.")
+    return parsed.astimezone(timezone.utc)
+
+
+def _parse_uuid(value, field_name):
+    if not isinstance(value, str):
+        raise ValueError(f"A valid {field_name} is required.")
+    try:
+        return str(uuid.UUID(value))
+    except (ValueError, AttributeError) as error:
+        raise ValueError(f"A valid {field_name} is required.") from error
+
+
+def _parse_provider_uuid(value, field_name):
+    try:
+        return _parse_uuid(value, field_name)
+    except ValueError as error:
+        app.logger.error("Supabase returned an invalid %s", field_name)
+        raise SupabaseRequestError(f"Supabase returned an invalid {field_name}.") from error
+
+
+def _require_supabase_rows(rows, resource_name, required_fields):
+    if not isinstance(rows, list) or any(
+        not isinstance(row, dict)
+        or any(row.get(field) is None for field in required_fields)
+        for row in rows
+    ):
+        app.logger.error("Supabase %s returned an invalid response", resource_name)
+        raise SupabaseRequestError(f"Supabase returned an invalid {resource_name} response.")
+    return rows
+
+
+def _load_schedule_details(schedule_rows):
+    schedule_rows = _require_supabase_rows(
+        schedule_rows, "schedule list", ("id", "bus_id", "departure_at", "seat_capacity", "status")
+    )
+    if not schedule_rows:
+        return []
+
+    schedule_ids = []
+    bus_ids = []
+    for row in schedule_rows:
+        schedule_ids.append(_parse_provider_uuid(row["id"], "schedule id"))
+        bus_ids.append(_parse_provider_uuid(row["bus_id"], "bus id"))
+
+    bus_rows = _supabase_table_request(
+        "buses",
+        "GET",
+        params={
+            "select": "id,bus_number,source,destination,stops,status,total_seats",
+            "id": f"in.({','.join(sorted(set(bus_ids)))})",
+        },
+    )
+    bus_rows = _require_supabase_rows(bus_rows, "schedule buses", ("id", "bus_number"))
+    bus_by_id = {str(row["id"]): row for row in bus_rows}
+
+    seat_rows = _supabase_table_request(
+        "booking_seats",
+        "GET",
+        params={
+            "select": "schedule_id,seat_number",
+            "schedule_id": f"in.({','.join(sorted(set(schedule_ids)))})",
+        },
+    )
+    seat_rows = _require_supabase_rows(
+        seat_rows, "reserved seats", ("schedule_id", "seat_number")
+    )
+    seats_by_schedule = {}
+    for row in seat_rows:
+        schedule_id = str(row["schedule_id"])
+        seat_number = row["seat_number"]
+        if not isinstance(seat_number, int) or isinstance(seat_number, bool):
+            app.logger.error("Supabase returned a non-integer reserved seat number")
+            raise SupabaseRequestError("Supabase returned an invalid reserved seat.")
+        seats_by_schedule.setdefault(schedule_id, set()).add(seat_number)
+
+    details = []
+    for row in schedule_rows:
+        schedule_id = str(row["id"])
+        bus = bus_by_id.get(str(row["bus_id"]))
+        if bus is None:
+            app.logger.error("Supabase schedule references a missing bus")
+            raise SupabaseRequestError("Supabase returned a schedule without its bus.")
+        capacity = row["seat_capacity"]
+        if not isinstance(capacity, int) or isinstance(capacity, bool) or capacity < 1:
+            app.logger.error("Supabase returned an invalid schedule seat capacity")
+            raise SupabaseRequestError("Supabase returned an invalid seat capacity.")
+        try:
+            _parse_iso_timestamp(row["departure_at"])
+        except ValueError as error:
+            app.logger.error("Supabase returned an invalid schedule departure")
+            raise SupabaseRequestError("Supabase returned an invalid schedule departure.") from error
+        booked_seats = sorted(seats_by_schedule.get(schedule_id, set()))
+        details.append({
+            "id": schedule_id,
+            "busId": str(row["bus_id"]),
+            "busNumber": bus.get("bus_number"),
+            "source": bus.get("source"),
+            "destination": bus.get("destination"),
+            "stops": bus.get("stops") if isinstance(bus.get("stops"), list) else [],
+            "busStatus": bus.get("status"),
+            "departureAt": row["departure_at"],
+            "seatCapacity": capacity,
+            "status": row["status"],
+            "bookedSeatNumbers": booked_seats,
+            "availableSeatNumbers": [
+                seat for seat in range(1, capacity + 1) if seat not in seats_by_schedule.get(schedule_id, set())
+            ],
+            "bookedSeatCount": len(booked_seats),
+        })
+    return details
+
+
+def _route_has_endpoints(schedule, origin, destination):
+    route = [
+        schedule.get("source"),
+        *(schedule.get("stops") or []),
+        schedule.get("destination"),
+    ]
+    normalized_route = [
+        place.strip().casefold()
+        for place in route
+        if isinstance(place, str) and place.strip()
+    ]
+    normalized_origin = origin.strip().casefold()
+    normalized_destination = destination.strip().casefold()
+    try:
+        origin_index = normalized_route.index(normalized_origin)
+        destination_index = normalized_route.index(normalized_destination)
+    except ValueError:
+        return False
+    return origin_index < destination_index
 
 
 def admin_required(view):
@@ -531,6 +725,10 @@ def bus(): return render_template('bus.html')
 @admin_required
 def add_bus(): return render_template('add_bus.html')
 
+@app.route('/admin_schedules')
+@admin_required
+def admin_schedules(): return render_template('admin_schedules.html')
+
 
 @app.route('/api/passenger/register', methods=['POST'])
 def passenger_register_api():
@@ -693,6 +891,288 @@ def passenger_services_api():
             for row in rows
         ])
     except (SupabaseNotConfigured, SupabaseRequestError, requests.RequestException) as error:
+        return _api_error(error)
+
+
+@app.route('/api/passenger/schedules')
+def passenger_schedules_api():
+    if not session.get('passenger_id'):
+        return jsonify({'error': 'Passenger sign-in is required.'}), 401
+
+    origin = request.args.get('origin', '').strip()
+    destination = request.args.get('destination', '').strip()
+    if not origin or not destination or len(origin) > 100 or len(destination) > 100:
+        return jsonify({'error': 'Enter valid origin and destination names.'}), 400
+    try:
+        departure_start = _parse_iso_timestamp(request.args.get('departureStart'))
+        departure_end = _parse_iso_timestamp(request.args.get('departureEnd'))
+    except ValueError as error:
+        return jsonify({'error': str(error)}), 400
+    if departure_end <= departure_start or departure_end - departure_start > timedelta(days=2):
+        return jsonify({'error': 'Choose a departure search window of up to two days.'}), 400
+
+    try:
+        rows = _supabase_table_request(
+            'bus_schedules',
+            'GET',
+            params=[
+                ('select', 'id,bus_id,departure_at,seat_capacity,status'),
+                ('departure_at', f'gte.{departure_start.isoformat()}'),
+                ('departure_at', f'lt.{departure_end.isoformat()}'),
+                ('order', 'departure_at.asc'),
+                ('limit', '250'),
+            ],
+        )
+        schedules = _load_schedule_details(rows)
+        now = datetime.now(timezone.utc)
+        return jsonify([
+            schedule for schedule in schedules
+            if schedule['status'] == 'scheduled'
+            and schedule['busStatus'] == 'active'
+            and _parse_iso_timestamp(schedule['departureAt']) > now
+            and departure_start <= _parse_iso_timestamp(schedule['departureAt']) < departure_end
+            and _route_has_endpoints(schedule, origin, destination)
+        ])
+    except (SupabaseNotConfigured, SupabaseRequestError, SupabaseConflict, requests.RequestException) as error:
+        return _api_error(error)
+
+
+@app.route('/api/passenger/bookings', methods=['GET', 'POST'])
+def passenger_bookings_api():
+    passenger_id = session.get('passenger_id')
+    if not passenger_id:
+        return jsonify({'error': 'Passenger sign-in is required.'}), 401
+
+    if request.method == 'GET':
+        try:
+            booking_rows = _supabase_table_request(
+                'passenger_bookings',
+                'GET',
+                params={
+                    'select': (
+                        'id,booking_reference,schedule_id,passenger_name,passenger_phone,status,created_at'
+                    ),
+                    'passenger_id': f'eq.{passenger_id}',
+                    'order': 'created_at.desc',
+                    'limit': '50',
+                },
+            )
+            booking_rows = _require_supabase_rows(
+                booking_rows,
+                'passenger booking list',
+                ('id', 'booking_reference', 'schedule_id', 'status', 'created_at'),
+            )
+            if not booking_rows:
+                return jsonify([])
+
+            booking_ids = [_parse_provider_uuid(row['id'], 'booking id') for row in booking_rows]
+            schedule_ids = [_parse_provider_uuid(row['schedule_id'], 'schedule id') for row in booking_rows]
+            seat_rows = _supabase_table_request(
+                'booking_seats',
+                'GET',
+                params={
+                    'select': 'booking_id,seat_number',
+                    'booking_id': f"in.({','.join(sorted(set(booking_ids)))})",
+                },
+            )
+            seat_rows = _require_supabase_rows(
+                seat_rows, 'passenger booking seats', ('booking_id', 'seat_number')
+            )
+            seats_by_booking = {}
+            for row in seat_rows:
+                if not isinstance(row['seat_number'], int) or isinstance(row['seat_number'], bool):
+                    app.logger.error("Supabase returned a non-integer booking seat number")
+                    raise SupabaseRequestError("Supabase returned an invalid booking seat.")
+                seats_by_booking.setdefault(str(row['booking_id']), []).append(row['seat_number'])
+
+            schedule_rows = _supabase_table_request(
+                'bus_schedules',
+                'GET',
+                params={
+                    'select': 'id,bus_id,departure_at,seat_capacity,status',
+                    'id': f"in.({','.join(sorted(set(schedule_ids)))})",
+                },
+            )
+            schedule_details = _load_schedule_details(schedule_rows)
+            details_by_id = {schedule['id']: schedule for schedule in schedule_details}
+            bookings = []
+            for row in booking_rows:
+                schedule = details_by_id.get(str(row['schedule_id']))
+                if schedule is None:
+                    app.logger.error("Supabase booking references a missing schedule")
+                    raise SupabaseRequestError("Supabase returned a booking without its schedule.")
+                try:
+                    _parse_iso_timestamp(row['created_at'])
+                except ValueError as error:
+                    app.logger.error("Supabase returned an invalid booking timestamp")
+                    raise SupabaseRequestError("Supabase returned an invalid booking timestamp.") from error
+                bookings.append({
+                    'id': str(row['id']),
+                    'bookingReference': row['booking_reference'],
+                    'passengerName': row.get('passenger_name'),
+                    'passengerPhone': row.get('passenger_phone'),
+                    'status': row['status'],
+                    'createdAt': row['created_at'],
+                    'busNumber': schedule['busNumber'],
+                    'source': schedule['source'],
+                    'destination': schedule['destination'],
+                    'departureAt': schedule['departureAt'],
+                    'seatNumbers': sorted(seats_by_booking.get(str(row['id']), [])),
+                })
+            return jsonify(bookings)
+        except (SupabaseNotConfigured, SupabaseRequestError, SupabaseConflict, requests.RequestException, ValueError) as error:
+            return _api_error(error)
+
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'A JSON reservation request is required.'}), 400
+    try:
+        schedule_id = _parse_uuid(data.get('scheduleId'), 'schedule id')
+    except ValueError as error:
+        return jsonify({'error': str(error)}), 400
+
+    passenger_name = data.get('passengerName')
+    passenger_phone = data.get('passengerPhone')
+    if not isinstance(passenger_name, str) or not passenger_name.strip() or len(passenger_name.strip()) > 100:
+        return jsonify({'error': 'Enter a passenger name of up to 100 characters.'}), 400
+    if not isinstance(passenger_phone, str):
+        return jsonify({'error': 'Enter a valid passenger phone number.'}), 400
+    phone = passenger_phone.strip()
+    phone_digits = re.sub(r'\D', '', phone)
+    if not re.fullmatch(r'\+?[0-9 ()-]{7,24}', phone) or not 8 <= len(phone_digits) <= 15:
+        return jsonify({'error': 'Enter a valid passenger phone number.'}), 400
+    seat_numbers = data.get('seatNumbers')
+    if (
+        not isinstance(seat_numbers, list)
+        or not seat_numbers
+        or len(seat_numbers) > 6
+        or any(not isinstance(seat, int) or isinstance(seat, bool) for seat in seat_numbers)
+        or len(set(seat_numbers)) != len(seat_numbers)
+    ):
+        return jsonify({'error': 'Choose between one and six unique seat numbers.'}), 400
+    passenger_email = session.get('passenger_email')
+    if not isinstance(passenger_email, str) or not passenger_email.strip():
+        return jsonify({'error': 'Your sign-in email is unavailable. Sign in again before booking.'}), 401
+
+    try:
+        schedule_rows = _supabase_table_request(
+            'bus_schedules',
+            'GET',
+            params={
+                'select': 'id,bus_id,departure_at,seat_capacity,status',
+                'id': f'eq.{schedule_id}',
+                'limit': '1',
+            },
+        )
+        schedules = _load_schedule_details(schedule_rows)
+        if not schedules:
+            return jsonify({'error': 'Departure not found.'}), 404
+        schedule = schedules[0]
+        if (
+            schedule['status'] != 'scheduled'
+            or schedule['busStatus'] != 'active'
+            or _parse_iso_timestamp(schedule['departureAt']) <= datetime.now(timezone.utc)
+        ):
+            return jsonify({'error': 'This departure is no longer available.'}), 409
+        if any(
+            seat < 1 or seat > schedule['seatCapacity']
+            or seat not in schedule['availableSeatNumbers']
+            for seat in seat_numbers
+        ):
+            return jsonify({'error': 'One or more selected seats are no longer available. Refresh and choose again.'}), 409
+
+        result = _supabase_rpc_request(
+            'reserve_bus_seats',
+            {
+                'p_passenger_id': str(passenger_id),
+                'p_passenger_email': passenger_email.strip().lower(),
+                'p_schedule_id': schedule_id,
+                'p_passenger_name': passenger_name.strip(),
+                'p_passenger_phone': phone,
+                'p_seat_numbers': seat_numbers,
+            },
+        )
+        if not isinstance(result, dict) or not result.get('bookingReference'):
+            app.logger.error("Supabase reservation RPC returned an invalid response")
+            raise SupabaseRequestError("Supabase returned an invalid reservation response.")
+        return jsonify(result), 201
+    except SupabaseConflict:
+        return jsonify({'error': 'One or more selected seats were just reserved. Refresh and choose again.'}), 409
+    except (SupabaseNotConfigured, SupabaseRequestError, requests.RequestException, ValueError) as error:
+        return _api_error(error)
+
+
+@app.route('/api/admin/schedules', methods=['GET', 'POST'])
+def admin_schedules_api():
+    if not session.get('is_admin'):
+        return jsonify({'error': 'Administrator sign-in is required.'}), 401
+
+    if request.method == 'GET':
+        try:
+            rows = _supabase_table_request(
+                'bus_schedules',
+                'GET',
+                params={
+                    'select': 'id,bus_id,departure_at,seat_capacity,status',
+                    'order': 'departure_at.asc',
+                    'limit': '250',
+                },
+            )
+            return jsonify(_load_schedule_details(rows))
+        except (SupabaseNotConfigured, SupabaseRequestError, SupabaseConflict, requests.RequestException, ValueError) as error:
+            return _api_error(error)
+
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'A JSON departure schedule is required.'}), 400
+    try:
+        bus_id = _parse_uuid(data.get('busId'), 'bus id')
+        departure_at = _parse_iso_timestamp(data.get('departureAt'))
+    except ValueError as error:
+        return jsonify({'error': str(error)}), 400
+    capacity = data.get('seatCapacity')
+    if not isinstance(capacity, int) or isinstance(capacity, bool) or not 1 <= capacity <= 250:
+        return jsonify({'error': 'Seat capacity must be between 1 and 250.'}), 400
+    if departure_at <= datetime.now(timezone.utc):
+        return jsonify({'error': 'The departure must be in the future.'}), 400
+
+    try:
+        bus_rows = _supabase_table_request(
+            'buses',
+            'GET',
+            params={
+                'select': 'id,bus_number,status,total_seats',
+                'id': f'eq.{bus_id}',
+                'limit': '1',
+            },
+        )
+        bus_rows = _require_supabase_rows(bus_rows, 'schedule bus', ('id', 'bus_number', 'status'))
+        if not bus_rows:
+            return jsonify({'error': 'Bus not found.'}), 404
+        bus = bus_rows[0]
+        if bus['status'] != 'active':
+            return jsonify({'error': 'Only active buses can be scheduled.'}), 409
+        total_seats = bus.get('total_seats')
+        if isinstance(total_seats, int) and not isinstance(total_seats, bool) and capacity > total_seats:
+            return jsonify({'error': 'Schedule seat capacity cannot exceed the bus seat count.'}), 400
+
+        rows = _supabase_table_request(
+            'bus_schedules',
+            'POST',
+            payload={
+                'bus_id': bus_id,
+                'departure_at': departure_at.isoformat(),
+                'seat_capacity': capacity,
+            },
+        )
+        schedules = _load_schedule_details(rows)
+        if not schedules:
+            app.logger.error("Supabase schedule creation returned no schedule")
+            raise SupabaseRequestError("Supabase did not return the created schedule.")
+        return jsonify(schedules[0]), 201
+    except SupabaseConflict:
+        return jsonify({'error': 'A departure for this bus already exists at that time.'}), 409
+    except (SupabaseNotConfigured, SupabaseRequestError, requests.RequestException, ValueError) as error:
         return _api_error(error)
 
 

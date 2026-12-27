@@ -22,6 +22,33 @@ window.BusAPI = {
         return this.request('/api/passenger/services');
     },
 
+    searchPassengerSchedules(origin, destination, departureStart, departureEnd) {
+        const query = new URLSearchParams({ origin, destination, departureStart, departureEnd });
+        return this.request(`/api/passenger/schedules?${query}`);
+    },
+
+    listPassengerBookings() {
+        return this.request('/api/passenger/bookings');
+    },
+
+    createPassengerBooking(booking) {
+        return this.request('/api/passenger/bookings', {
+            method: 'POST',
+            body: JSON.stringify(booking)
+        });
+    },
+
+    listAdminSchedules() {
+        return this.request('/api/admin/schedules');
+    },
+
+    createAdminSchedule(schedule) {
+        return this.request('/api/admin/schedules', {
+            method: 'POST',
+            body: JSON.stringify(schedule)
+        });
+    },
+
     get(objectId) {
         return this.request(`/api/buses/${encodeURIComponent(objectId)}`);
     },

@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Departure Schedules — TransitAI</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/transit-ui.css') }}">
+</head>
+<body class="min-h-screen bg-slate-50 transit-page transit-admin">
+    <header class="bg-white shadow">
+        <nav class="container mx-auto flex flex-wrap items-center justify-between gap-3 px-6 py-4">
+            <a href="/bus" class="text-xl font-bold text-slate-900">Admin Dashboard</a>
+            <div class="flex flex-wrap items-center gap-4 text-sm font-semibold">
+                <a href="/add_bus" class="text-slate-600 hover:text-blue-700">Add Bus</a>
+                <a href="/bus" class="text-slate-600 hover:text-blue-700">Manage Buses</a>
+                <a href="/admin_schedules" class="text-blue-700">Departure schedules</a>
+                <a href="/" id="schedule-admin-logout" class="rounded-lg bg-red-600 px-3 py-2 text-white hover:bg-red-700">Logout</a>
+            </div>
+        </nav>
+    </header>
+    <main class="container mx-auto max-w-5xl px-4 py-8">
+        <h1 class="text-3xl font-bold text-slate-900">Departure schedules</h1>
+        <p class="mt-2 text-slate-600">Create upcoming trips for active buses. Seat capacity is specific to each departure; existing bus and route records are not changed.</p>
+
+        <form id="schedule-create-form" class="mt-6 grid gap-4 rounded-2xl bg-white p-5 shadow sm:grid-cols-2">
+            <label class="grid gap-1 text-sm font-semibold text-slate-700 sm:col-span-2">
+                Bus
+                <select id="schedule-bus" required class="rounded-lg border border-slate-300 px-3 py-3">
+                    <option value="">Loading active buses…</option>
+                </select>
+            </label>
+            <label class="grid gap-1 text-sm font-semibold text-slate-700">
+                Departure date and time
+                <input id="schedule-departure" type="datetime-local" required class="rounded-lg border border-slate-300 px-3 py-3">
+            </label>
+            <label class="grid gap-1 text-sm font-semibold text-slate-700">
+                Seats available for this trip
+                <input id="schedule-capacity" type="number" min="1" max="250" required class="rounded-lg border border-slate-300 px-3 py-3">
+            </label>
+            <p id="schedule-form-message" class="text-sm sm:col-span-2" role="status" aria-live="polite"></p>
+            <button id="schedule-create-button" type="submit" class="rounded-lg bg-blue-700 px-4 py-3 font-semibold text-white hover:bg-blue-800 disabled:opacity-50 sm:col-span-2">Add departure</button>
+        </form>
+
+        <section class="mt-8 rounded-2xl bg-white p-5 shadow" aria-labelledby="schedule-list-title">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+                <h2 id="schedule-list-title" class="text-xl font-bold text-slate-900">Scheduled departures</h2>
+                <button id="schedule-refresh-button" type="button" class="rounded-lg border border-slate-300 px-4 py-2 font-semibold text-slate-700 hover:bg-slate-50">Refresh</button>
+            </div>
+            <div class="mt-4 overflow-x-auto">
+                <table class="w-full min-w-[650px] text-left text-sm">
+                    <thead>
+                        <tr class="border-b bg-slate-50 text-slate-600">
+                            <th class="p-3">Bus</th>
+                            <th class="p-3">Route</th>
+                            <th class="p-3">Departure</th>
+                            <th class="p-3">Seats remaining</th>
+                            <th class="p-3">Status</th>
+                        </tr>
+                    </thead>
+                    <tbody id="schedule-list">
+                        <tr><td colspan="5" class="p-6 text-center text-slate-500">Loading schedules…</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </section>
+    </main>
+    <script src="{{ url_for('static', filename='js/bus-api.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/admin-schedules.js') }}"></script>
+</body>
+</html>

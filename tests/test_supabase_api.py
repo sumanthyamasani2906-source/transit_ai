@@ -1,4 +1,5 @@
 import unittest
+from datetime import datetime, timedelta, timezone
 from unittest.mock import Mock, patch
 
 import app as transit_app
@@ -31,6 +32,43 @@ class SupabaseApiTests(unittest.TestCase):
         transit_app._place_search_cache = self.original_place_search_cache
         transit_app._place_reverse_cache = self.original_place_reverse_cache
         transit_app._last_place_search_at = self.original_last_place_search_at
+
+    def add_passenger_session(self):
+        with self.client.session_transaction() as browser_session:
+            browser_session["passenger_id"] = "8d0a3f12-625f-46cb-a4f1-8ac98ccf92f0"
+            browser_session["passenger_email"] = "rider@example.com"
+
+    def scheduled_departure(self):
+        return (datetime.now(timezone.utc) + timedelta(days=1)).replace(microsecond=0).isoformat()
+
+    def schedule_row(self, departure_at=None):
+        return {
+            "id": "39e8f63c-5dc9-492b-8f04-6cc31f4194d0",
+            "bus_id": "574c0d69-d976-42fc-a7ac-a7d43c46b89b",
+            "departure_at": departure_at or self.scheduled_departure(),
+            "seat_capacity": 5,
+            "status": "scheduled",
+        }
+
+    def schedule_bus_row(self):
+        return {
+            "id": "574c0d69-d976-42fc-a7ac-a7d43c46b89b",
+            "bus_number": "101",
+            "source": "Madurai",
+            "destination": "Chennai",
+            "stops": ["Trichy"],
+            "status": "active",
+            "total_seats": 40,
+        }
+
+    def schedule_table_response(self, table, method, params=None, payload=None, seat_rows=None):
+        if table == "bus_schedules":
+            return [self.schedule_row()] if method == "GET" else [self.schedule_row(payload["departure_at"])]
+        if table == "buses":
+            return [self.schedule_bus_row()]
+        if table == "booking_seats":
+            return seat_rows or []
+        raise AssertionError(f"Unexpected table request: {table}")
 
     def test_landing_page_uses_transitai_brand_without_removed_intro(self):
         response = self.client.get("/")
@@ -125,10 +163,23 @@ class SupabaseApiTests(unittest.TestCase):
         self.assertIn(b"/api/routes/driving?", response.data)
         self.assertNotIn(b"openrouteservice", response.data.lower())
         self.assertIn(b"Service timetable", response.data)
+        self.assertIn(b"Book a trip", response.data)
+        self.assertIn(b"booking-search-form", response.data)
+        self.assertIn(b"passenger-booking.js", response.data)
         self.assertIn(b"tel:181", response.data)
         self.assertIn(b"tel:108", response.data)
         self.assertIn(b"tel:112", response.data)
         self.assertIn(b"tel:1033", response.data)
+
+    def test_admin_schedule_page_requires_admin_session(self):
+        self.assertEqual(self.client.get("/admin_schedules").status_code, 302)
+        with self.client.session_transaction() as browser_session:
+            browser_session["is_admin"] = True
+        response = self.client.get("/admin_schedules")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b"Departure schedules", response.data)
+        self.assertIn(b"admin-schedules.js", response.data)
 
     def test_passenger_registration_starts_session_without_returning_auth_token(self):
         auth_response = Mock(
@@ -269,6 +320,225 @@ class SupabaseApiTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 502)
         self.assertIn("invalid response", response.get_json()["error"])
+
+    def test_passenger_schedule_search_returns_route_and_seat_availability(self):
+        self.add_passenger_session()
+        schedule = self.schedule_row()
+        departure_start = datetime.now(timezone.utc) + timedelta(hours=1)
+        departure_end = departure_start + timedelta(days=1)
+
+        def table_request(table, method, params=None, payload=None):
+            if table == "bus_schedules":
+                return [schedule]
+            if table == "buses":
+                return [self.schedule_bus_row()]
+            if table == "booking_seats":
+                return [{"schedule_id": schedule["id"], "seat_number": 2}]
+            raise AssertionError(f"Unexpected table request: {table}")
+
+        with patch.object(transit_app, "_supabase_table_request", side_effect=table_request):
+            response = self.client.get(
+                "/api/passenger/schedules",
+                query_string={
+                    "origin": "Madurai",
+                    "destination": "Chennai",
+                    "departureStart": departure_start.isoformat(),
+                    "departureEnd": departure_end.isoformat(),
+                },
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(response.get_json()), 1)
+        result = response.get_json()[0]
+        self.assertEqual(result["busNumber"], "101")
+        self.assertEqual(result["availableSeatNumbers"], [1, 3, 4, 5])
+        self.assertEqual(result["bookedSeatCount"], 1)
+
+    def test_passenger_schedule_search_and_bookings_require_authentication(self):
+        response = self.client.get(
+            "/api/passenger/schedules",
+            query_string={
+                "origin": "Madurai",
+                "destination": "Chennai",
+                "departureStart": self.scheduled_departure(),
+                "departureEnd": (datetime.now(timezone.utc) + timedelta(days=2)).isoformat(),
+            },
+        )
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(self.client.get("/api/passenger/bookings").status_code, 401)
+        self.assertEqual(
+            self.client.post("/api/passenger/bookings", json={}).status_code,
+            401,
+        )
+
+    def test_passenger_booking_history_is_scoped_to_signed_in_passenger(self):
+        self.add_passenger_session()
+        booking_id = "12821072-63f4-4e77-9c0a-86d09f03c182"
+        schedule = self.schedule_row()
+
+        def table_request(table, method, params=None, payload=None):
+            if table == "passenger_bookings":
+                return [{
+                    "id": booking_id,
+                    "booking_reference": "A1B2C3D4E5",
+                    "schedule_id": schedule["id"],
+                    "passenger_name": "Rider Name",
+                    "passenger_phone": "9876543210",
+                    "status": "reserved",
+                    "created_at": datetime.now(timezone.utc).isoformat(),
+                }]
+            if table == "bus_schedules":
+                return [schedule]
+            if table == "buses":
+                return [self.schedule_bus_row()]
+            if table == "booking_seats":
+                if "booking_id" in params:
+                    return [{"booking_id": booking_id, "seat_number": 3}]
+                return [{"schedule_id": schedule["id"], "seat_number": 3}]
+            raise AssertionError(f"Unexpected table request: {table}")
+
+        with patch.object(transit_app, "_supabase_table_request", side_effect=table_request) as provider:
+            response = self.client.get("/api/passenger/bookings")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_json()[0]["seatNumbers"], [3])
+        booking_query = next(
+            call for call in provider.call_args_list
+            if call.args[0] == "passenger_bookings"
+        )
+        self.assertEqual(
+            booking_query.kwargs["params"]["passenger_id"],
+            "eq.8d0a3f12-625f-46cb-a4f1-8ac98ccf92f0",
+        )
+
+    def test_passenger_booking_reserves_seats_through_atomic_rpc(self):
+        self.add_passenger_session()
+        schedule = self.schedule_row()
+        with patch.object(
+            transit_app,
+            "_supabase_table_request",
+            side_effect=lambda table, method, params=None, payload=None: self.schedule_table_response(
+                table, method, params, payload, [{"schedule_id": schedule["id"], "seat_number": 2}]
+            ),
+        ), patch.object(
+            transit_app,
+            "_supabase_rpc_request",
+            return_value={
+                "bookingId": "12821072-63f4-4e77-9c0a-86d09f03c182",
+                "bookingReference": "A1B2C3D4E5",
+                "scheduleId": schedule["id"],
+                "departureAt": schedule["departure_at"],
+                "busNumber": "101",
+                "passengerName": "Rider Name",
+                "seatNumbers": [1],
+                "status": "reserved",
+            },
+        ) as reserve:
+            response = self.client.post(
+                "/api/passenger/bookings",
+                json={
+                    "scheduleId": schedule["id"],
+                    "seatNumbers": [1],
+                    "passengerName": "Rider Name",
+                    "passengerPhone": "+91 98765 43210",
+                },
+            )
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.get_json()["bookingReference"], "A1B2C3D4E5")
+        self.assertEqual(response.get_json()["seatNumbers"], [1])
+        reserve.assert_called_once_with(
+            "reserve_bus_seats",
+            {
+                "p_passenger_id": "8d0a3f12-625f-46cb-a4f1-8ac98ccf92f0",
+                "p_passenger_email": "rider@example.com",
+                "p_schedule_id": schedule["id"],
+                "p_passenger_name": "Rider Name",
+                "p_passenger_phone": "+91 98765 43210",
+                "p_seat_numbers": [1],
+            },
+        )
+
+    def test_passenger_booking_rejects_reserved_duplicate_or_excess_seats(self):
+        self.add_passenger_session()
+        schedule = self.schedule_row()
+        with patch.object(
+            transit_app,
+            "_supabase_table_request",
+            side_effect=lambda table, method, params=None, payload=None: self.schedule_table_response(
+                table, method, params, payload, [{"schedule_id": schedule["id"], "seat_number": 2}]
+            ),
+        ), patch.object(transit_app, "_supabase_rpc_request") as reserve:
+            taken = self.client.post(
+                "/api/passenger/bookings",
+                json={
+                    "scheduleId": schedule["id"],
+                    "seatNumbers": [2],
+                    "passengerName": "Rider Name",
+                    "passengerPhone": "9876543210",
+                },
+            )
+            duplicate = self.client.post(
+                "/api/passenger/bookings",
+                json={
+                    "scheduleId": schedule["id"],
+                    "seatNumbers": [1, 1],
+                    "passengerName": "Rider Name",
+                    "passengerPhone": "9876543210",
+                },
+            )
+            too_many = self.client.post(
+                "/api/passenger/bookings",
+                json={
+                    "scheduleId": schedule["id"],
+                    "seatNumbers": [1, 2, 3, 4, 5, 6, 7],
+                    "passengerName": "Rider Name",
+                    "passengerPhone": "9876543210",
+                },
+            )
+
+        self.assertEqual(taken.status_code, 409)
+        self.assertEqual(duplicate.status_code, 400)
+        self.assertEqual(too_many.status_code, 400)
+        reserve.assert_not_called()
+
+    def test_admin_can_add_schedule_without_mutating_bus_record(self):
+        with self.client.session_transaction() as browser_session:
+            browser_session["is_admin"] = True
+        schedule = self.schedule_row()
+        bus = self.schedule_bus_row()
+
+        def table_request(table, method, params=None, payload=None):
+            if table == "buses":
+                return [bus]
+            if table == "bus_schedules":
+                return [dict(
+                    schedule,
+                    departure_at=payload["departure_at"],
+                    seat_capacity=payload["seat_capacity"],
+                )]
+            if table == "booking_seats":
+                return []
+            raise AssertionError(f"Unexpected table request: {table}")
+
+        with patch.object(transit_app, "_supabase_table_request", side_effect=table_request) as provider:
+            response = self.client.post(
+                "/api/admin/schedules",
+                json={
+                    "busId": bus["id"],
+                    "departureAt": self.scheduled_departure(),
+                    "seatCapacity": 35,
+                },
+            )
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.get_json()["seatCapacity"], 35)
+        schedule_create = next(
+            call for call in provider.call_args_list
+            if call.args[0] == "bus_schedules" and call.args[1] == "POST"
+        )
+        self.assertEqual(schedule_create.kwargs["payload"]["seat_capacity"], 35)
+        self.assertFalse(any(call.args[0] == "buses" and call.args[1] in {"POST", "PATCH"} for call in provider.call_args_list))
 
     def test_driver_token_can_update_only_driver_fields(self):
         row = {

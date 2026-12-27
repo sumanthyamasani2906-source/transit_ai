@@ -107,6 +107,7 @@
     </main>
 
     <script src="{{ url_for('static', filename='js/bus-api.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/route-progress.js') }}"></script>
     <script>
         // --- CONFIGURATION ---
         const OPENWEATHER_API_KEY = {{ OPENWEATHER_API_KEY|tojson }};
@@ -266,6 +267,7 @@
             setInterval(updateSupabase, 30000);
             await getScheduledStops();
             if (latestLocation && scheduledStops.length) {
+                updateRouteProgress(latestLocation.latitude, latestLocation.longitude);
                 updateDynamicRoute(latestLocation.latitude, latestLocation.longitude);
             }
             await setupCamera();
@@ -412,8 +414,9 @@
             getWeather(latitude, longitude);
             updateSupabase();
             
-            if (scheduledStops.length > 0 && !isUpdatingRoute) {
-                updateDynamicRoute(latitude, longitude);
+            if (scheduledStops.length > 0) {
+                updateRouteProgress(latitude, longitude);
+                if (!isUpdatingRoute) updateDynamicRoute(latitude, longitude);
             }
         }
 
@@ -422,6 +425,25 @@
         }
         
         // --- DYNAMIC ROUTE LOGIC ---
+        function updateRouteProgress(currentLat, currentLon) {
+            const nextStopIndex = window.TransitRouteProgress.getNextStopIndex(
+                [currentLon, currentLat],
+                scheduledStops.map(stop => stop.coords)
+            );
+            if (nextStopIndex < 0) return;
+
+            const pendingStopIndex = scheduledStops.findIndex(stop => !stop.visited);
+            const progressIndex = Math.max(nextStopIndex, pendingStopIndex < 0 ? nextStopIndex : pendingStopIndex);
+            let progressChanged = false;
+            scheduledStops.forEach((stop, index) => {
+                if (index < progressIndex && !stop.visited) {
+                    stop.visited = true;
+                    progressChanged = true;
+                }
+            });
+            if (progressChanged) renderStopsList();
+        }
+
         async function updateDynamicRoute(currentLat, currentLon) {
             isUpdatingRoute = true;
             try {

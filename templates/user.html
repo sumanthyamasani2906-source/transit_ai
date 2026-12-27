@@ -171,13 +171,62 @@
                 <input id="timetable-from" list="service-stations" type="text" autocomplete="off" class="w-full rounded-full border-0 px-5 py-3" placeholder="From station" data-portal-placeholder="fromLabel">
                 <label class="sr-only" for="timetable-to" data-portal-text="toLabel">To station</label>
                 <input id="timetable-to" list="service-stations" type="text" autocomplete="off" class="w-full rounded-full border-0 px-5 py-3" placeholder="To station" data-portal-placeholder="toLabel">
-                <p class="text-center text-xs text-slate-600" data-portal-text="timetableNotice">Scheduled times aren't configured; results show admin-added buses and live status.</p>
+                <p class="text-center text-xs text-slate-600" data-portal-text="timetableNotice">For scheduled departures and seat reservations, use the booking section below.</p>
                 <div class="mt-auto flex gap-3 pt-2">
                     <button id="timetable-search" type="button" class="flex-1 rounded-full bg-rose-400 px-4 py-3 font-semibold text-white hover:bg-rose-500" data-portal-text="searchButton">Search</button>
                     <button id="timetable-clear" type="button" class="rounded-full bg-violet-500 px-5 py-3 font-semibold text-white hover:bg-violet-600" data-portal-text="clearButton">Clear</button>
                 </div>
                 <div id="timetable-results" class="space-y-2" role="status" aria-live="polite"></div>
             </article>
+        </section>
+
+        <section class="grid gap-4 rounded-2xl border border-blue-100 bg-white p-5 shadow-lg lg:grid-cols-2" aria-labelledby="booking-title">
+            <div>
+                <h2 id="booking-title" class="text-xl font-bold text-slate-900" data-booking-text="title">Book a trip</h2>
+                <p class="mt-1 text-sm text-slate-600" data-booking-text="intro">Search scheduled departures, choose seats, and reserve without online payment.</p>
+                <form id="booking-search-form" class="mt-4 grid gap-3 sm:grid-cols-2">
+                    <label class="grid gap-1 text-sm font-medium text-slate-700">
+                        <span data-booking-text="from">From</span>
+                        <input id="booking-from" list="service-stations" required maxlength="100" autocomplete="off" class="w-full rounded-lg border border-slate-300 px-3 py-2" data-booking-placeholder="fromPlaceholder" placeholder="Departure station">
+                    </label>
+                    <label class="grid gap-1 text-sm font-medium text-slate-700">
+                        <span data-booking-text="to">To</span>
+                        <input id="booking-to" list="service-stations" required maxlength="100" autocomplete="off" class="w-full rounded-lg border border-slate-300 px-3 py-2" data-booking-placeholder="toPlaceholder" placeholder="Arrival station">
+                    </label>
+                    <label class="grid gap-1 text-sm font-medium text-slate-700 sm:col-span-2">
+                        <span data-booking-text="travelDate">Travel date</span>
+                        <input id="booking-date" type="date" required class="w-full rounded-lg border border-slate-300 px-3 py-2 sm:max-w-xs">
+                    </label>
+                    <button id="booking-search-button" type="submit" class="rounded-lg bg-blue-700 px-4 py-3 font-semibold text-white hover:bg-blue-800 sm:col-span-2" data-booking-text="search">Search departures</button>
+                </form>
+                <div id="booking-search-message" class="mt-3 text-sm" role="status" aria-live="polite"></div>
+                <div id="booking-results" class="mt-3 space-y-3"></div>
+            </div>
+
+            <div class="border-t border-slate-200 pt-4 lg:border-l lg:border-t-0 lg:pl-5 lg:pt-0">
+                <div id="booking-selection" class="hidden">
+                    <h3 class="text-lg font-bold text-slate-900" data-booking-text="chooseSeats">Choose seats</h3>
+                    <p id="booking-selected-trip" class="mt-1 text-sm text-slate-600"></p>
+                    <p class="mt-1 text-xs text-slate-500" data-booking-text="maxSeats">Select up to 6 seats per booking.</p>
+                    <div id="booking-seat-options" class="mt-3 grid grid-cols-5 gap-2 sm:grid-cols-6" role="group" aria-label="Available seats"></div>
+                    <form id="booking-details-form" class="mt-4 grid gap-3">
+                        <label class="grid gap-1 text-sm font-medium text-slate-700">
+                            <span data-booking-text="passengerName">Passenger name</span>
+                            <input id="booking-name" type="text" required maxlength="100" autocomplete="name" class="rounded-lg border border-slate-300 px-3 py-2">
+                        </label>
+                        <label class="grid gap-1 text-sm font-medium text-slate-700">
+                            <span data-booking-text="passengerPhone">Phone number</span>
+                            <input id="booking-phone" type="tel" required maxlength="24" autocomplete="tel" class="rounded-lg border border-slate-300 px-3 py-2">
+                        </label>
+                        <button id="booking-confirm-button" type="submit" class="rounded-lg bg-emerald-700 px-4 py-3 font-semibold text-white hover:bg-emerald-800" data-booking-text="reserve">Reserve seats</button>
+                    </form>
+                </div>
+                <div id="booking-confirmation" class="mt-3 text-sm" role="status" aria-live="polite"></div>
+                <div class="mt-5 border-t border-slate-200 pt-4">
+                    <h3 class="text-lg font-bold text-slate-900" data-booking-text="myBookings">My bookings</h3>
+                    <div id="booking-history" class="mt-3 space-y-3" role="status" aria-live="polite"></div>
+                </div>
+            </div>
         </section>
 
         <section class="flex min-h-[620px] flex-col gap-4 lg:flex-row" aria-label="Voice assistant and live map">
@@ -239,6 +288,8 @@
     </div>
 
     <script src="{{ url_for('static', filename='js/bus-api.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/passenger-booking.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/route-progress.js') }}"></script>
     <script>
         // --- DOM ELEMENTS & SPEECH API SETUP ---
         const chatMessages = document.getElementById('chat-messages');
@@ -332,6 +383,46 @@
                 .map(stop => stop.trim());
         }
 
+        function normalizeServiceSearchText(value) {
+            return String(value || '')
+                .normalize('NFKC')
+                .toLocaleLowerCase()
+                .replace(/[^\p{L}\p{M}\p{N}]/gu, '')
+                .replace(/srivilliputtur/g, 'srivilliputhur')
+                .replace(/srivilliputur/g, 'srivilliputhur');
+        }
+
+        function serviceStopMatchesQuery(stop, normalizedQuery) {
+            const normalizedStop = normalizeServiceSearchText(stop);
+            if (!normalizedStop || normalizedQuery.includes(normalizedStop)) return Boolean(normalizedStop);
+            if (normalizedQuery.length >= 4 && normalizedStop.includes(normalizedQuery)) return true;
+
+            const translatedNames = Object.entries(placeNameTranslations)
+                .filter(([place]) => normalizedStop.includes(normalizeServiceSearchText(place)))
+                .flatMap(([, translations]) => Object.values(translations));
+            const genericStopWords = new Set(['bus', 'stand', 'stop', 'station']);
+            return [stop, ...translatedNames].some(name => {
+                const words = String(name).match(/[\p{L}\p{M}\p{N}]+/gu) || [];
+                return words.some(word => {
+                    const normalizedWord = normalizeServiceSearchText(word);
+                    return normalizedWord.length >= 4
+                        && !genericStopWords.has(normalizedWord)
+                        && normalizedQuery.includes(normalizedWord);
+                });
+            });
+        }
+
+        function findSpokenLocationMatches(services, query) {
+            const normalizedQuery = normalizeServiceSearchText(query);
+            const matchedStops = new Set();
+            const matches = services.filter(service => getServiceRouteStops(service).some(stop => {
+                if (!serviceStopMatchesQuery(stop, normalizedQuery)) return false;
+                matchedStops.add(stop);
+                return true;
+            }));
+            return { matches, location: matchedStops.values().next().value || query.trim() };
+        }
+
         function populateServiceStations(services) {
             const stations = new Set();
             services.forEach(service => getServiceRouteStops(service).forEach(stop => stations.add(stop)));
@@ -379,7 +470,10 @@
                 const locationStatus = hasValidCoordinatePair(service.currentLat, service.currentLon)
                     ? portalText('liveLocation')
                     : portalText('noLiveLocation');
-                details.textContent = `${portalText('vehicleLabel')}: ${vehicle} · ${portalText('statusLabel')}: ${getStatusLabel(service.status)} · ${portalText('seatsLabel')}: ${seats} · ${locationStatus}`;
+                const updatedAt = service.updated && Number.isFinite(Date.parse(service.updated))
+                    ? formatTimeAgo(service.updated)
+                    : portalText('unknownValue');
+                details.textContent = `${portalText('vehicleLabel')}: ${vehicle} · ${portalText('statusLabel')}: ${getStatusLabel(service.status)} · ${portalText('seatsLabel')}: ${seats} · ${locationStatus} · ${portalText('updatedLabel')}: ${updatedAt}`;
                 card.appendChild(details);
 
                 const track = document.createElement('button');
@@ -393,6 +487,41 @@
                 card.appendChild(track);
                 container.appendChild(card);
             });
+        }
+
+        function addPassengerServicesMessage(services, location) {
+            const message = document.createElement('div');
+            message.className = 'message bot-message';
+            const content = document.createElement('div');
+            content.className = 'message-content';
+            const translatedLocation = placeNameTranslations[location]?.[langSelect.value] || location;
+            const heading = document.createElement('p');
+            heading.textContent = portalText('locationMatches').replace('{station}', translatedLocation);
+            content.appendChild(heading);
+
+            const results = document.createElement('div');
+            results.className = 'mt-2 space-y-2';
+            renderPassengerServices(results, services);
+            content.appendChild(results);
+            message.appendChild(content);
+            chatMessages.appendChild(message);
+            scrollToBottom();
+            speak(heading.textContent, langSelect.value);
+        }
+
+        async function searchPassengerServicesByLocation(query) {
+            try {
+                const services = await loadPassengerServices();
+                const result = findSpokenLocationMatches(services, query);
+                if (!result.matches.length) {
+                    addBotTextMessage(portalText('noLocationMatches').replace('{station}', result.location));
+                    return;
+                }
+                addPassengerServicesMessage(result.matches, result.location);
+            } catch (error) {
+                console.error('Passenger location search failed:', error);
+                addBotMessage(portalText('loadError'));
+            }
         }
 
         function matchingServicesBetween(services, from, to) {
@@ -551,6 +680,7 @@
         let stopMarker = null;
         let routeLayers = L.layerGroup();
         const geocodeCache = new Map();
+        const busRouteProgress = new Map();
         const hasValidCoordinatePair = (latitude, longitude) =>
             latitude !== null && latitude !== undefined && latitude !== '' &&
             longitude !== null && longitude !== undefined && longitude !== '' &&
@@ -594,7 +724,7 @@
                 sosButton: "Emergency SOS", routeTitle: "Search buses between stops", fromLabel: "From station", toLabel: "To station",
                 searchButton: "Search", clearButton: "Clear", vehicleTitle: "Search by service or vehicle", searchByLabel: "Search by",
                 serviceNumber: "Service number", vehicleNumber: "Vehicle number", serviceQueryLabel: "Service or vehicle number",
-                timetableTitle: "Service timetable", timetableNotice: "Scheduled times aren't configured; results show admin-added buses and live status.",
+                timetableTitle: "Service timetable", timetableNotice: "For scheduled departures and seat reservations, use the booking section below.",
                 voiceReady: "Voice and text search ready", sendButton: "Send", sosTitle: "Emergency assistance",
                 sosIntro: "Choose an option to open a call from your phone.", womenSafety: "Women safety", call181: "Call 181",
                 medical: "Medical assistance", call108: "Call ambulance 108", accident: "Report an accident",
@@ -606,6 +736,8 @@
                 loading: "Loading admin-added bus services…", routeRequired: "Enter both station names.",
                 serviceRequired: "Enter a service or vehicle number.", loadError: "Could not load bus services. Please try again.",
                 noRouteMatches: "No admin-added bus service matches those stops.", noServiceMatches: "No matching bus service was found.",
+                locationMatches: "Bus services serving {station}:",
+                noLocationMatches: "No admin-added bus service currently lists {station} on its route.",
                 trackButton: "Track on map", routeLabel: "Route", vehicleLabel: "Vehicle", statusLabel: "Status",
                 seatsLabel: "Seats", liveLocation: "Live location available", noLiveLocation: "Live location unavailable",
                 activeStatus: "In service", inactiveStatus: "Not in service", maintenanceStatus: "Maintenance",
@@ -615,7 +747,7 @@
                 sosButton: "आपातकालीन SOS", routeTitle: "स्टॉप के बीच बस खोजें", fromLabel: "कहाँ से", toLabel: "कहाँ तक",
                 searchButton: "खोजें", clearButton: "साफ़ करें", vehicleTitle: "सेवा या वाहन से खोजें", searchByLabel: "इससे खोजें",
                 serviceNumber: "सेवा संख्या", vehicleNumber: "वाहन संख्या", serviceQueryLabel: "सेवा या वाहन संख्या",
-                timetableTitle: "सेवा समय-सारणी", timetableNotice: "निर्धारित समय उपलब्ध नहीं हैं; परिणामों में व्यवस्थापक द्वारा जोड़ी गई बसें और उनकी लाइव स्थिति है।",
+                timetableTitle: "सेवा समय-सारणी", timetableNotice: "निर्धारित प्रस्थान और सीट आरक्षण के लिए नीचे दिए गए बुकिंग अनुभाग का उपयोग करें।",
                 voiceReady: "आवाज़ और टेक्स्ट खोज उपलब्ध", sendButton: "भेजें", sosTitle: "आपातकालीन सहायता",
                 sosIntro: "अपने फ़ोन से कॉल शुरू करने के लिए विकल्प चुनें।", womenSafety: "महिला सुरक्षा", call181: "181 पर कॉल करें",
                 medical: "चिकित्सा सहायता", call108: "एम्बुलेंस 108 पर कॉल करें", accident: "दुर्घटना की सूचना दें",
@@ -627,6 +759,8 @@
                 loading: "व्यवस्थापक द्वारा जोड़ी गई बसें लोड हो रही हैं…", routeRequired: "दोनों स्टॉप के नाम दर्ज करें।",
                 serviceRequired: "सेवा या वाहन संख्या दर्ज करें।", loadError: "बस सेवाएँ लोड नहीं हो सकीं। फिर से प्रयास करें।",
                 noRouteMatches: "इन स्टॉप के लिए व्यवस्थापक द्वारा जोड़ी गई बस सेवा नहीं मिली।", noServiceMatches: "मेल खाती बस सेवा नहीं मिली।",
+                locationMatches: "{station} से होकर जाने वाली बसें:",
+                noLocationMatches: "इस समय {station} को अपने मार्ग में शामिल करने वाली कोई व्यवस्थापक-जोड़ी बस नहीं है।",
                 trackButton: "मानचित्र पर ट्रैक करें", routeLabel: "मार्ग", vehicleLabel: "वाहन", statusLabel: "स्थिति",
                 seatsLabel: "सीटें", liveLocation: "लाइव स्थान उपलब्ध", noLiveLocation: "लाइव स्थान उपलब्ध नहीं",
                 activeStatus: "सेवा में", inactiveStatus: "सेवा में नहीं", maintenanceStatus: "रखरखाव",
@@ -636,7 +770,7 @@
                 sosButton: "అత్యవసర SOS", routeTitle: "స్టాప్‌ల మధ్య బస్సులను వెతకండి", fromLabel: "ఎక్కడి నుంచి", toLabel: "ఎక్కడికి",
                 searchButton: "వెతకండి", clearButton: "తొలగించండి", vehicleTitle: "సర్వీస్ లేదా వాహనం ద్వారా వెతకండి", searchByLabel: "దీని ద్వారా వెతకండి",
                 serviceNumber: "సర్వీస్ నంబర్", vehicleNumber: "వాహన నంబర్", serviceQueryLabel: "సర్వీస్ లేదా వాహన నంబర్",
-                timetableTitle: "సర్వీస్ టైమ్‌టేబుల్", timetableNotice: "షెడ్యూల్ సమయాలు అందుబాటులో లేవు; నిర్వాహకుడు జోడించిన బస్సులు, ప్రత్యక్ష స్థితి చూపబడతాయి.",
+                timetableTitle: "సర్వీస్ టైమ్‌టేబుల్", timetableNotice: "షెడ్యూల్ బయలుదేరే సమయాలు, సీట్ల రిజర్వేషన్ కోసం దిగువ బుకింగ్ విభాగాన్ని ఉపయోగించండి.",
                 voiceReady: "వాయిస్ మరియు టెక్స్ట్ శోధన సిద్ధంగా ఉంది", sendButton: "పంపండి", sosTitle: "అత్యవసర సహాయం",
                 sosIntro: "మీ ఫోన్‌లో కాల్ ప్రారంభించడానికి ఒక ఎంపికను ఎంచుకోండి.", womenSafety: "మహిళల భద్రత", call181: "181కు కాల్ చేయండి",
                 medical: "వైద్య సహాయం", call108: "అంబులెన్స్ 108కు కాల్ చేయండి", accident: "ప్రమాదాన్ని నివేదించండి",
@@ -648,6 +782,8 @@
                 loading: "నిర్వాహకుడు జోడించిన బస్సులు లోడ్ అవుతున్నాయి…", routeRequired: "రెండు స్టాప్‌ల పేర్లను నమోదు చేయండి.",
                 serviceRequired: "సర్వీస్ లేదా వాహన నంబర్‌ను నమోదు చేయండి.", loadError: "బస్సు సేవలను లోడ్ చేయలేకపోయాం. మళ్లీ ప్రయత్నించండి.",
                 noRouteMatches: "ఈ స్టాప్‌లకు నిర్వాహకుడు జోడించిన బస్సు సేవ లేదు.", noServiceMatches: "సరిపోలే బస్సు సేవ కనబడలేదు.",
+                locationMatches: "{station} మీదుగా వెళ్లే బస్సులు:",
+                noLocationMatches: "ప్రస్తుతం {station} మార్గంలో నిర్వాహకుడు జోడించిన బస్సు సేవ లేదు.",
                 trackButton: "మ్యాప్‌లో ట్రాక్ చేయండి", routeLabel: "మార్గం", vehicleLabel: "వాహనం", statusLabel: "స్థితి",
                 seatsLabel: "సీట్లు", liveLocation: "ప్రత్యక్ష స్థానం అందుబాటులో ఉంది", noLiveLocation: "ప్రత్యక్ష స్థానం అందుబాటులో లేదు",
                 activeStatus: "సేవలో ఉంది", inactiveStatus: "సేవలో లేదు", maintenanceStatus: "నిర్వహణ",
@@ -657,7 +793,7 @@
                 sosButton: "அவசர SOS", routeTitle: "நிறுத்தங்களுக்கு இடையே பேருந்துகளைத் தேடுங்கள்", fromLabel: "புறப்படும் இடம்", toLabel: "சேரும் இடம்",
                 searchButton: "தேடு", clearButton: "அழி", vehicleTitle: "சேவை அல்லது வாகன எண் மூலம் தேடுங்கள்", searchByLabel: "தேடும் வகை",
                 serviceNumber: "சேவை எண்", vehicleNumber: "வாகன எண்", serviceQueryLabel: "சேவை அல்லது வாகன எண்",
-                timetableTitle: "சேவை நேர அட்டவணை", timetableNotice: "அட்டவணை நேரங்கள் அமைக்கப்படவில்லை; நிர்வாகி சேர்த்த பேருந்துகள் மற்றும் நேரடி நிலை காட்டப்படும்.",
+                timetableTitle: "சேவை நேர அட்டவணை", timetableNotice: "அட்டவணைப் புறப்பாடுகள் மற்றும் இருக்கை முன்பதிவுக்கு கீழே உள்ள முன்பதிவுப் பகுதியைப் பயன்படுத்தவும்.",
                 voiceReady: "குரல் மற்றும் உரைத் தேடல் தயார்", sendButton: "அனுப்பு", sosTitle: "அவசர உதவி",
                 sosIntro: "உங்கள் தொலைபேசியில் அழைப்பைத் தொடங்க ஒரு விருப்பத்தைத் தேர்ந்தெடுக்கவும்.", womenSafety: "பெண்கள் பாதுகாப்பு", call181: "181-ஐ அழைக்கவும்",
                 medical: "மருத்துவ உதவி", call108: "ஆம்புலன்ஸ் 108-ஐ அழைக்கவும்", accident: "விபத்தைப் புகாரளிக்கவும்",
@@ -669,6 +805,8 @@
                 loading: "நிர்வாகி சேர்த்த பேருந்துகள் ஏற்றப்படுகின்றன…", routeRequired: "இரு நிறுத்தங்களின் பெயர்களையும் உள்ளிடவும்.",
                 serviceRequired: "சேவை அல்லது வாகன எண்ணை உள்ளிடவும்.", loadError: "பேருந்து சேவைகளை ஏற்ற முடியவில்லை. மீண்டும் முயற்சிக்கவும்.",
                 noRouteMatches: "இந்த நிறுத்தங்களுக்கு நிர்வாகி சேர்த்த பேருந்து சேவை இல்லை.", noServiceMatches: "பொருந்தும் பேருந்து சேவை கிடைக்கவில்லை.",
+                locationMatches: "{station} வழியாகச் செல்லும் பேருந்துகள்:",
+                noLocationMatches: "தற்போது {station} வழித்தடத்தில் நிர்வாகி சேர்த்த பேருந்து சேவை இல்லை.",
                 trackButton: "வரைபடத்தில் கண்காணி", routeLabel: "பாதை", vehicleLabel: "வாகனம்", statusLabel: "நிலை",
                 seatsLabel: "இருக்கைகள்", liveLocation: "நேரடி இருப்பிடம் உள்ளது", noLiveLocation: "நேரடி இருப்பிடம் இல்லை",
                 activeStatus: "சேவையில்", inactiveStatus: "சேவையில் இல்லை", maintenanceStatus: "பராமரிப்பு",
@@ -778,7 +916,7 @@
                 if (busNumberMatch) {
                     await findAndDisplayBus(busNumberMatch[0]);
                 } else {
-                    addBotMessage(lang.unrecognized_bus_number);
+                    await searchPassengerServicesByLocation(text);
                 }
             }
         }
@@ -1015,6 +1153,18 @@
                 speak(speechText, langSelect.value);
             }
         }
+
+        function addBotTextMessage(text) {
+            const msgDiv = document.createElement('div');
+            msgDiv.className = 'message bot-message';
+            const contentDiv = document.createElement('div');
+            contentDiv.className = 'message-content';
+            contentDiv.textContent = text;
+            msgDiv.appendChild(contentDiv);
+            chatMessages.appendChild(msgDiv);
+            scrollToBottom();
+            speak(text, langSelect.value);
+        }
         
         function updateMap(bus, stop) { if (!mapInstance) return; routeLayers.clearLayers(); const busLatLng = [bus.currentLat, bus.currentLon]; if (busMarker) busMarker.setLatLng(busLatLng); else busMarker = L.marker(busLatLng, { icon: L.icon({ iconUrl: 'https://img.icons8.com/plasticine/100/000000/bus.png', iconSize: [40, 40] }) }).addTo(mapInstance).bindPopup(`Bus #${bus.busNumber}`); const bounds = [busLatLng, [userLocation.latitude, userLocation.longitude]]; if (stop) { const stopLatLng = [stop.coords[1], stop.coords[0]]; if (stopMarker) stopMarker.setLatLng(stopLatLng); else stopMarker = L.marker(stopLatLng).addTo(mapInstance); stopMarker.setPopupContent(`Intercept at: ${stop.name}`); bounds.push(stopLatLng); drawRouteOnMap([userLocation.longitude, userLocation.latitude], stop.coords, '#3b82f6'); drawRouteOnMap([bus.currentLon, bus.currentLat], stop.coords, '#10b981'); } mapInstance.fitBounds(bounds, { padding: [50, 50] }); }
         function updateUserMarker() { if (!mapInstance || !userLocation) return; const userLatLng = [userLocation.latitude, userLocation.longitude]; if (userMarker) userMarker.setLatLng(userLatLng); else userMarker = L.marker(userLatLng, { icon: L.icon({ iconUrl: 'https://img.icons8.com/color/48/000000/marker.png', iconSize: [40, 40] }) }).addTo(mapInstance).bindPopup("Your Location"); mapInstance.setView(userLatLng, 13); }
@@ -1025,19 +1175,31 @@
                 return features[0] ? { name, coords: features[0].geometry.coordinates, originalIndex } : null;
             }));
             const allStops = geocoded.filter(Boolean);
-            if (!allStops.length) return null;
+            if (allStops.length < 2) return null;
 
-            const busRoutes = await Promise.all(allStops.map(stop => getDrivingRoute([Number(bus.currentLon), Number(bus.currentLat)], stop.coords)));
-            let nextStopIndex = allStops[0].originalIndex;
-            let minEta = Infinity;
-            busRoutes.forEach((route, index) => {
-                const duration = route?.features?.[0]?.properties?.summary?.duration;
-                if (Number.isFinite(duration) && duration < minEta) {
-                    minEta = duration;
-                    nextStopIndex = allStops[index].originalIndex;
-                }
-            });
+            const routeKey = String(bus.objectId || bus.busNumber);
+            const routeSignature = allStops.map(stop => (
+                `${stop.name.trim().toLowerCase()}:${stop.coords.slice(0, 2).map(Number).join(',')}`
+            )).join('|');
+            const projectedIndex = window.TransitRouteProgress.getNextStopIndex(
+                [Number(bus.currentLon), Number(bus.currentLat)],
+                allStops.map(stop => stop.coords)
+            );
+            if (projectedIndex < 0) return null;
+
+            const projectedStopIndex = allStops[projectedIndex].originalIndex;
+            const previousProgress = busRouteProgress.get(routeKey);
+            const previousStopIndex = previousProgress?.signature === routeSignature
+                ? previousProgress.stopIndex
+                : 0;
+            const nextStopIndex = Math.min(
+                allStops[allStops.length - 1].originalIndex,
+                Math.max(projectedStopIndex, previousStopIndex)
+            );
+            busRouteProgress.set(routeKey, { signature: routeSignature, stopIndex: nextStopIndex });
             const upcomingStops = allStops.filter(stop => stop.originalIndex >= nextStopIndex);
+            if (!upcomingStops.length) return null;
+
             const userRoutes = await Promise.all(upcomingStops.map(stop => getDrivingRoute([userLoc.longitude, userLoc.latitude], stop.coords)));
             let bestStop = null;
             let minUserDistance = Infinity;
