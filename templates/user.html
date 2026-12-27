@@ -680,6 +680,7 @@
         let stopMarker = null;
         let routeLayers = L.layerGroup();
         let endpointMarkersLayer = L.layerGroup();
+        let mapRouteRequestId = 0;
         const geocodeCache = new Map();
         const busRouteProgress = new Map();
         const busRouteStops = new Map();
@@ -1173,6 +1174,7 @@
             if (!mapInstance) return;
             routeLayers.clearLayers();
             endpointMarkersLayer.clearLayers();
+            const requestId = ++mapRouteRequestId;
             const busLatLng = [bus.currentLat, bus.currentLon];
             if (busMarker) busMarker.setLatLng(busLatLng);
             else busMarker = L.marker(busLatLng, { icon: L.icon({ iconUrl: 'https://img.icons8.com/plasticine/100/000000/bus.png', iconSize: [40, 40] }) }).addTo(mapInstance).bindPopup(`Bus #${bus.busNumber}`);
@@ -1181,6 +1183,10 @@
             const routeStops = window.TransitRouteProgress.getSavedRouteStops(bus)
                 || busRouteStops.get(String(bus.objectId || bus.busNumber));
             if (routeStops) {
+                routeStops.forEach(routeStop => {
+                    const [longitude, latitude] = routeStop.coordinates;
+                    bounds.push([latitude, longitude]);
+                });
                 [routeStops[0], routeStops[routeStops.length - 1]].forEach((routeStop, index) => {
                     const [longitude, latitude] = routeStop.coordinates;
                     const label = index === 0 ? `Source: ${routeStop.name}` : `Destination: ${routeStop.name}`;
@@ -1195,8 +1201,8 @@
                     tooltip.textContent = label;
                     marker.bindTooltip(tooltip, { permanent: true, direction: 'top', offset: [0, -8] });
                     endpointMarkersLayer.addLayer(marker);
-                    bounds.push([latitude, longitude]);
                 });
+                if (routeStops.length >= 2) drawScheduledRouteOnMap(routeStops, requestId);
             }
             if (stop) {
                 const stopLatLng = [stop.coords[1], stop.coords[0]];
@@ -1204,8 +1210,8 @@
                 else stopMarker = L.marker(stopLatLng).addTo(mapInstance);
                 stopMarker.setPopupContent(`Intercept at: ${stop.name}`);
                 bounds.push(stopLatLng);
-                drawRouteOnMap([userLocation.longitude, userLocation.latitude], stop.coords, '#3b82f6');
-                drawRouteOnMap([bus.currentLon, bus.currentLat], stop.coords, '#10b981');
+                drawRouteOnMap([userLocation.longitude, userLocation.latitude], stop.coords, '#3b82f6', requestId);
+                drawRouteOnMap([bus.currentLon, bus.currentLat], stop.coords, '#10b981', requestId);
             }
             mapInstance.fitBounds(bounds, { padding: [50, 50] });
         }
@@ -1321,7 +1327,32 @@
                 return null;
             }
         }
-        async function drawRouteOnMap(start, end, color) { const d = await getDrivingRoute(start, end); if (d && d.features) L.geoJSON(d, { style: { color, weight: 5, opacity: 0.7 } }).addTo(routeLayers); }
+        async function drawScheduledRouteOnMap(routeStops, requestId) {
+            try {
+                const params = new URLSearchParams({
+                    coordinates: routeStops
+                        .map(routeStop => routeStop.coordinates.join(','))
+                        .join(';')
+                });
+                const response = await fetch(`/api/routes/driving?${params}`);
+                const route = await response.json();
+                if (!response.ok) throw new Error(route.error || 'Scheduled route calculation failed.');
+                if (!route.features?.length) throw new Error('Directions service returned no route geometry.');
+                if (requestId !== mapRouteRequestId) return;
+                const routeLayer = L.geoJSON(route, {
+                    style: { color: '#4f46e5', weight: 5, opacity: 0.8 }
+                }).addTo(routeLayers);
+                routeLayer.bringToBack();
+            } catch (error) {
+                console.warn('Could not draw the scheduled passenger route:', error);
+            }
+        }
+        async function drawRouteOnMap(start, end, color, requestId) {
+            const route = await getDrivingRoute(start, end);
+            if (requestId === mapRouteRequestId && route?.features) {
+                L.geoJSON(route, { style: { color, weight: 5, opacity: 0.7 } }).addTo(routeLayers);
+            }
+        }
         function addUserMessage(text) { const m = document.createElement('div'); m.className = `message user-message`; m.innerHTML = `<div class="message-content">${text}</div>`; chatMessages.appendChild(m); scrollToBottom(); }
         function toggleInput(disabled) { userInput.disabled = disabled; sendBtn.disabled = disabled; }
         function scrollToBottom() { chatMessages.scrollTop = chatMessages.scrollHeight; }
