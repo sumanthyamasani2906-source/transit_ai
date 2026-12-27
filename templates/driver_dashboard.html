@@ -421,10 +421,12 @@
                     `${(summary.distance / 1000).toFixed(2)} km · ETA ${formatDuration(summary.duration)}`;
                 if (scheduledRoutePolyline) map.removeLayer(scheduledRoutePolyline);
                 scheduledRoutePolyline = L.geoJSON(routeData, {
-                    style: { color: '#64748b', weight: 5, opacity: 0.75, dashArray: '8 7' }
+                    style: { color: '#2563eb', weight: 7, opacity: 0.9 }
                 }).addTo(map);
                 scheduledRoutePolyline.bringToBack();
-                map.fitBounds(scheduledRoutePolyline.getBounds(), { padding: [32, 32], maxZoom: 13 });
+                const routeBounds = scheduledRoutePolyline.getBounds();
+                scheduledStops.forEach(stop => routeBounds.extend([stop.coords[1], stop.coords[0]]));
+                map.fitBounds(routeBounds, { padding: [32, 32], maxZoom: 13 });
                 hasFitRouteBounds = true;
                 stopMarkersLayer.eachLayer(marker => marker.bringToFront());
             } catch (error) {
