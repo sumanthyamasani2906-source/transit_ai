@@ -8,6 +8,7 @@ create table if not exists public.buses (
     source text,
     destination text,
     stops jsonb not null default '[]'::jsonb,
+    route_stops jsonb not null default '[]'::jsonb,
     status text not null default 'inactive'
         check (status in ('active', 'inactive', 'maintenance')),
     current_lat double precision,
@@ -28,6 +29,7 @@ alter table public.buses add column if not exists total_seats integer;
 alter table public.buses add column if not exists visible_people_count integer;
 alter table public.buses add column if not exists crowd_level text;
 alter table public.buses add column if not exists weather text;
+alter table public.buses add column if not exists route_stops jsonb not null default '[]'::jsonb;
 
 alter table public.buses enable row level security;
 

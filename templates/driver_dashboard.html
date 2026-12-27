@@ -298,39 +298,48 @@
                     return;
                 }
 
-                const stopNames = [busData.source];
-                for (let i = 1; i <= 50; i++) {
-                    if (busData[`stop${i}`]) stopNames.push(busData[`stop${i}`]);
-                }
-                stopNames.push(busData.destination);
-
-                const uniqueStopNames = stopNames.filter((name, index) => stopNames.findIndex(value => value.trim().toLowerCase() === name.trim().toLowerCase()) === index);
-                const geocodedResults = [];
-                for (const name of uniqueStopNames) {
-                    try {
-                        const places = await searchPlaces(name);
-                        geocodedResults.push({
-                            name,
-                            features: places.map(place => ({
-                                geometry: { coordinates: place.coordinates },
-                            })),
-                        });
-                    } catch (error) {
-                        console.warn(`Could not locate route stop "${name}":`, error);
-                        geocodedResults.push({ name, features: [] });
+                const savedRouteStops = window.TransitRouteProgress.getSavedRouteStops(busData);
+                if (savedRouteStops) {
+                    scheduledStops = savedRouteStops.map(stop => ({
+                        name: stop.name,
+                        coords: stop.coordinates,
+                        visited: false,
+                    }));
+                } else {
+                    const stopNames = [busData.source];
+                    for (let i = 1; i <= 50; i++) {
+                        if (busData[`stop${i}`]) stopNames.push(busData[`stop${i}`]);
                     }
-                }
+                    stopNames.push(busData.destination);
 
-                scheduledStops = geocodedResults.map(({ name, features }) => {
-                    if (features && features.length > 0) {
-                        return { name, coords: features[0].geometry.coordinates, visited: false };
+                    const uniqueStopNames = stopNames.filter((name, index) => stopNames.findIndex(value => value.trim().toLowerCase() === name.trim().toLowerCase()) === index);
+                    const geocodedResults = [];
+                    for (const name of uniqueStopNames) {
+                        try {
+                            const places = await searchPlaces(name);
+                            geocodedResults.push({
+                                name,
+                                features: places.map(place => ({
+                                    geometry: { coordinates: place.coordinates },
+                                })),
+                            });
+                        } catch (error) {
+                            console.warn(`Could not locate route stop "${name}":`, error);
+                            geocodedResults.push({ name, features: [] });
+                        }
                     }
-                    return null;
-                }).filter(Boolean);
 
-                const unresolvedStops = geocodedResults.filter(result => !result.features.length).map(result => result.name);
-                if (unresolvedStops.length) {
-                    console.warn('Some route stops could not be found:', unresolvedStops.join(', '));
+                    scheduledStops = geocodedResults.map(({ name, features }) => {
+                        if (features && features.length > 0) {
+                            return { name, coords: features[0].geometry.coordinates, visited: false };
+                        }
+                        return null;
+                    }).filter(Boolean);
+
+                    const unresolvedStops = geocodedResults.filter(result => !result.features.length).map(result => result.name);
+                    if (unresolvedStops.length) {
+                        console.warn('Some route stops could not be found:', unresolvedStops.join(', '));
+                    }
                 }
                 if (!scheduledStops.length) {
                     stopsListEl.innerHTML = '<li class="route-empty">Could not locate any route stops. Check the saved city names or try again later.</li>';

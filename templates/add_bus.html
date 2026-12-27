@@ -507,6 +507,13 @@
                 password: document.getElementById('password').value,
                 source: sourceInput.value,
                 destination: destinationInput.value,
+                routeStops: [
+                    { name: sourceInput.value.trim(), coordinates: sourceCoords },
+                    ...intermediateStops
+                        .filter(stop => stop.name !== sourceInput.value && stop.name !== destinationInput.value)
+                        .map(stop => ({ name: stop.name, coordinates: stop.coords })),
+                    { name: destinationInput.value.trim(), coordinates: destinationCoords }
+                ],
                 status: 'inactive'
             };
 

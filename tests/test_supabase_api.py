@@ -279,6 +279,31 @@ class SupabaseApiTests(unittest.TestCase):
         self.assertNotIn("password", bus)
         self.assertNotIn("password_hash", bus)
 
+    def test_bus_route_coordinates_round_trip_without_changing_coordinate_order(self):
+        route_stops = [
+            {"name": "Madurai", "coordinates": [78.1234, 9.9876]},
+            {"name": "Trichy", "coordinates": [78.7047, 10.7905]},
+            {"name": "Chennai", "coordinates": [80.2707, 13.0827]},
+        ]
+
+        database_values = transit_app._bus_to_database({"routeStops": route_stops})
+        bus = transit_app._bus_from_database({
+            "id": "bus-id",
+            "route_stops": database_values["route_stops"],
+        })
+
+        self.assertEqual(database_values["route_stops"], route_stops)
+        self.assertEqual(bus["routeStops"], route_stops)
+
+    def test_bus_route_coordinates_reject_invalid_longitude_or_latitude(self):
+        with self.assertRaisesRegex(ValueError, "valid longitude/latitude ranges"):
+            transit_app._bus_to_database({
+                "routeStops": [
+                    {"name": "Madurai", "coordinates": [181, 9.9]},
+                    {"name": "Chennai", "coordinates": [80.2, 13.0]},
+                ],
+            })
+
     def test_passenger_service_list_requires_passenger_session(self):
         response = self.client.get("/api/passenger/services")
         self.assertEqual(response.status_code, 401)

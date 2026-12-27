@@ -62,6 +62,7 @@ BUS_FIELDS = {
     "weather": "weather",
     "source": "source",
     "destination": "destination",
+    "routeStops": "route_stops",
     "status": "status",
 }
 DRIVER_EDITABLE_FIELDS = {
@@ -332,6 +333,8 @@ def _reverse_place_name(latitude, longitude):
 
 def _bus_from_database(row):
     bus = {api_field: row.get(db_field) for api_field, db_field in BUS_FIELDS.items()}
+    if not isinstance(bus["routeStops"], list):
+        bus["routeStops"] = []
     bus.update({
         "objectId": str(row["id"]),
         "updated": row.get("updated_at"),
@@ -344,6 +347,8 @@ def _bus_from_database(row):
 def _bus_to_database(data, *, creating=False):
     values = {}
     for api_field, db_field in BUS_FIELDS.items():
+        if api_field == "routeStops":
+            continue
         if api_field in data:
             values[db_field] = data[api_field]
 
@@ -354,6 +359,40 @@ def _bus_to_database(data, *, creating=False):
             stops.append(str(stop))
     if stops:
         values["stops"] = stops
+    if "routeStops" in data:
+        route_stops = data["routeStops"]
+        if not isinstance(route_stops, list) or not 2 <= len(route_stops) <= 52:
+            raise ValueError("Route stop coordinates must include a source and destination.")
+        normalized_route_stops = []
+        for stop in route_stops:
+            if not isinstance(stop, dict):
+                raise ValueError("Each route stop must include a name and coordinates.")
+            name = stop.get("name")
+            coordinates = stop.get("coordinates")
+            if (
+                not isinstance(name, str)
+                or not name.strip()
+                or not isinstance(coordinates, list)
+                or len(coordinates) != 2
+            ):
+                raise ValueError("Each route stop must include a name and longitude/latitude coordinates.")
+            longitude, latitude = coordinates
+            if (
+                isinstance(longitude, bool)
+                or isinstance(latitude, bool)
+                or not isinstance(longitude, (int, float))
+                or not isinstance(latitude, (int, float))
+                or not math.isfinite(longitude)
+                or not math.isfinite(latitude)
+                or not -180 <= longitude <= 180
+                or not -90 <= latitude <= 90
+            ):
+                raise ValueError("Route stop coordinates are outside valid longitude/latitude ranges.")
+            normalized_route_stops.append({
+                "name": name.strip(),
+                "coordinates": [longitude, latitude],
+            })
+        values["route_stops"] = normalized_route_stops
     if creating:
         password = data.get("password")
         if not isinstance(password, str) or not password:
@@ -1350,7 +1389,10 @@ def bus_api(bus_id):
         return jsonify({'error': 'A JSON update is required.'}), 400
     if is_driver:
         data = {key: value for key, value in data.items() if key in DRIVER_EDITABLE_FIELDS}
-    values = _bus_to_database(data)
+    try:
+        values = _bus_to_database(data)
+    except ValueError as error:
+        return jsonify({'error': str(error)}), 400
     if not values:
         return jsonify({'error': 'No editable bus fields were provided.'}), 400
     try:

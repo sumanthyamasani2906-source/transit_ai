@@ -679,8 +679,10 @@
         let busMarker = null;
         let stopMarker = null;
         let routeLayers = L.layerGroup();
+        let endpointMarkersLayer = L.layerGroup();
         const geocodeCache = new Map();
         const busRouteProgress = new Map();
+        const busRouteStops = new Map();
         const hasValidCoordinatePair = (latitude, longitude) =>
             latitude !== null && latitude !== undefined && latitude !== '' &&
             longitude !== null && longitude !== undefined && longitude !== '' &&
@@ -849,6 +851,7 @@
             mapInstance = L.map('map').setView([20.5937, 78.9629], 5);
             L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png').addTo(mapInstance);
             routeLayers.addTo(mapInstance);
+            endpointMarkersLayer.addTo(mapInstance);
         }
 
         // --- CHAT FLOW ---
@@ -1166,18 +1169,69 @@
             speak(text, langSelect.value);
         }
         
-        function updateMap(bus, stop) { if (!mapInstance) return; routeLayers.clearLayers(); const busLatLng = [bus.currentLat, bus.currentLon]; if (busMarker) busMarker.setLatLng(busLatLng); else busMarker = L.marker(busLatLng, { icon: L.icon({ iconUrl: 'https://img.icons8.com/plasticine/100/000000/bus.png', iconSize: [40, 40] }) }).addTo(mapInstance).bindPopup(`Bus #${bus.busNumber}`); const bounds = [busLatLng, [userLocation.latitude, userLocation.longitude]]; if (stop) { const stopLatLng = [stop.coords[1], stop.coords[0]]; if (stopMarker) stopMarker.setLatLng(stopLatLng); else stopMarker = L.marker(stopLatLng).addTo(mapInstance); stopMarker.setPopupContent(`Intercept at: ${stop.name}`); bounds.push(stopLatLng); drawRouteOnMap([userLocation.longitude, userLocation.latitude], stop.coords, '#3b82f6'); drawRouteOnMap([bus.currentLon, bus.currentLat], stop.coords, '#10b981'); } mapInstance.fitBounds(bounds, { padding: [50, 50] }); }
+        function updateMap(bus, stop) {
+            if (!mapInstance) return;
+            routeLayers.clearLayers();
+            endpointMarkersLayer.clearLayers();
+            const busLatLng = [bus.currentLat, bus.currentLon];
+            if (busMarker) busMarker.setLatLng(busLatLng);
+            else busMarker = L.marker(busLatLng, { icon: L.icon({ iconUrl: 'https://img.icons8.com/plasticine/100/000000/bus.png', iconSize: [40, 40] }) }).addTo(mapInstance).bindPopup(`Bus #${bus.busNumber}`);
+
+            const bounds = [busLatLng, [userLocation.latitude, userLocation.longitude]];
+            const routeStops = window.TransitRouteProgress.getSavedRouteStops(bus)
+                || busRouteStops.get(String(bus.objectId || bus.busNumber));
+            if (routeStops) {
+                [routeStops[0], routeStops[routeStops.length - 1]].forEach((routeStop, index) => {
+                    const [longitude, latitude] = routeStop.coordinates;
+                    const label = index === 0 ? `Source: ${routeStop.name}` : `Destination: ${routeStop.name}`;
+                    const marker = L.circleMarker([latitude, longitude], {
+                        radius: 8,
+                        color: '#ffffff',
+                        weight: 2,
+                        fillColor: index === 0 ? '#16a34a' : '#dc2626',
+                        fillOpacity: 1,
+                    });
+                    const tooltip = document.createElement('span');
+                    tooltip.textContent = label;
+                    marker.bindTooltip(tooltip, { permanent: true, direction: 'top', offset: [0, -8] });
+                    endpointMarkersLayer.addLayer(marker);
+                    bounds.push([latitude, longitude]);
+                });
+            }
+            if (stop) {
+                const stopLatLng = [stop.coords[1], stop.coords[0]];
+                if (stopMarker) stopMarker.setLatLng(stopLatLng);
+                else stopMarker = L.marker(stopLatLng).addTo(mapInstance);
+                stopMarker.setPopupContent(`Intercept at: ${stop.name}`);
+                bounds.push(stopLatLng);
+                drawRouteOnMap([userLocation.longitude, userLocation.latitude], stop.coords, '#3b82f6');
+                drawRouteOnMap([bus.currentLon, bus.currentLat], stop.coords, '#10b981');
+            }
+            mapInstance.fitBounds(bounds, { padding: [50, 50] });
+        }
         function updateUserMarker() { if (!mapInstance || !userLocation) return; const userLatLng = [userLocation.latitude, userLocation.longitude]; if (userMarker) userMarker.setLatLng(userLatLng); else userMarker = L.marker(userLatLng, { icon: L.icon({ iconUrl: 'https://img.icons8.com/color/48/000000/marker.png', iconSize: [40, 40] }) }).addTo(mapInstance).bindPopup("Your Location"); mapInstance.setView(userLatLng, 13); }
         async function findBestInterceptStop(bus, userLoc) {
-            const stopNames = [...new Set([bus.source, ...Array.from({ length: 10 }, (_, i) => bus[`stop${i + 1}`]), bus.destination].filter(Boolean))];
-            const geocoded = await Promise.all(stopNames.map(async (name, originalIndex) => {
-                const features = await getPlaceGeocode(name);
-                return features[0] ? { name, coords: features[0].geometry.coordinates, originalIndex } : null;
-            }));
-            const allStops = geocoded.filter(Boolean);
+            const savedRouteStops = window.TransitRouteProgress.getSavedRouteStops(bus);
+            const allStops = savedRouteStops
+                ? savedRouteStops.map((routeStop, originalIndex) => ({
+                    name: routeStop.name,
+                    coords: routeStop.coordinates,
+                    originalIndex,
+                }))
+                : (await Promise.all(
+                    [...new Set([bus.source, ...Array.from({ length: 10 }, (_, i) => bus[`stop${i + 1}`]), bus.destination].filter(Boolean))]
+                        .map(async (name, originalIndex) => {
+                            const features = await getPlaceGeocode(name);
+                            return features[0] ? { name, coords: features[0].geometry.coordinates, originalIndex } : null;
+                        })
+                )).filter(Boolean);
             if (allStops.length < 2) return null;
 
             const routeKey = String(bus.objectId || bus.busNumber);
+            busRouteStops.set(routeKey, allStops.map(({ name, coords }) => ({
+                name,
+                coordinates: coords,
+            })));
             const routeSignature = allStops.map(stop => (
                 `${stop.name.trim().toLowerCase()}:${stop.coords.slice(0, 2).map(Number).join(',')}`
             )).join('|');

@@ -18,6 +18,20 @@
             && -90 <= latitude && latitude <= 90;
     }
 
+    function getSavedRouteStops(bus) {
+        if (!bus || !Array.isArray(bus.routeStops) || bus.routeStops.length < 2) return null;
+        const routeStops = bus.routeStops.map(stop => {
+            if (!stop || typeof stop.name !== 'string' || !stop.name.trim() || !isCoordinate(stop.coordinates)) {
+                return null;
+            }
+            return {
+                name: stop.name.trim(),
+                coordinates: [Number(stop.coordinates[0]), Number(stop.coordinates[1])]
+            };
+        });
+        return routeStops.every(Boolean) ? routeStops : null;
+    }
+
     function getNextStopIndex(currentCoordinates, routeCoordinates) {
         if (!isCoordinate(currentCoordinates) || !Array.isArray(routeCoordinates) || routeCoordinates.length < 2) {
             return -1;
@@ -68,5 +82,5 @@
             : Math.min(closestSegmentIndex + 1, routeCoordinates.length - 1);
     }
 
-    window.TransitRouteProgress = Object.freeze({ getNextStopIndex });
+    window.TransitRouteProgress = Object.freeze({ getNextStopIndex, getSavedRouteStops });
 })();
