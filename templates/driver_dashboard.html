@@ -60,6 +60,8 @@
                     <div class="space-y-3">
                         <div id="weather-info"><strong>Weather:</strong> Fetching...</div>
                         <div id="location-info"><strong>Location:</strong> Initializing...</div>
+                        <button id="connect-gps-button" type="button" class="rounded-md bg-indigo-600 px-3 py-2 text-sm font-semibold text-white hover:bg-indigo-700">Connect / retry GPS</button>
+                        <p class="text-xs text-gray-500">Keep this page open while driving. Allow precise location on your phone.</p>
                         <div id="destination-info" class="text-purple-600 font-semibold"><strong>Remaining distance:</strong> Calculating...</div>
                         <div id="eta-info" class="text-purple-600"><strong>Remaining ETA:</strong> Calculating...</div>
                         <div id="route-estimate-info" class="text-sm text-gray-600"><strong>Full route:</strong> Calculating...</div>
@@ -111,9 +113,9 @@
     <script src="{{ url_for('static', filename='js/route-progress.js') }}"></script>
     <script>
         // --- CONFIGURATION ---
-        const OPENWEATHER_API_KEY = {{ OPENWEATHER_API_KEY|tojson }};
         const ARRIVAL_THRESHOLD_METERS = 150; // How close to a stop to consider it "visited"
         const MAX_LOCATION_ACCURACY_METERS = 1000;
+        const LOCATION_OPTIONS = { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 };
 
         // --- DOM ELEMENTS ---
         const welcomeMessageEl = document.getElementById('welcome-message');
@@ -121,6 +123,7 @@
         const stopsListEl = document.getElementById('stops-list');
         const weatherInfoEl = document.getElementById('weather-info');
         const locationInfoEl = document.getElementById('location-info');
+        const connectGpsButton = document.getElementById('connect-gps-button');
         const updateStatusEl = document.getElementById('update-status');
         const destinationInfoEl = document.getElementById('destination-info');
         const etaInfoEl = document.getElementById('eta-info');
@@ -147,6 +150,8 @@
         let lastSupabaseUpdateAt = 0;
         let isUpdatingSupabase = false;
         let latestLocation = null;
+        let locationWatchId = null;
+        let lastWeatherFetchAt = 0;
         let scheduledStops = []; 
         let isUpdatingRoute = false; 
         let hasFitRouteBounds = false;
@@ -279,6 +284,7 @@
                 markCrowdReadingStale();
             }, 5000);
         });
+        connectGpsButton.addEventListener('click', startLocationTracking);
 
         // --- MAP & ROUTING ---
         function initializeMap() {
@@ -437,7 +443,19 @@
                 locationInfoEl.innerHTML = `<strong>Location is not supported by your browser.</strong>`;
                 return;
             }
-            navigator.geolocation.watchPosition(handleLocationUpdate, handleLocationError, { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 });
+            if (locationWatchId !== null) navigator.geolocation.clearWatch(locationWatchId);
+            connectGpsButton.disabled = true;
+            connectGpsButton.textContent = 'Connecting GPS...';
+            navigator.geolocation.getCurrentPosition(
+                handleLocationUpdate,
+                handleLocationError,
+                LOCATION_OPTIONS
+            );
+            locationWatchId = navigator.geolocation.watchPosition(
+                handleLocationUpdate,
+                handleLocationError,
+                LOCATION_OPTIONS
+            );
         }
         
         function handleLocationUpdate(position) {
@@ -446,6 +464,9 @@
             if (!Number.isFinite(accuracy) || accuracy < 0) {
                 locationInfoEl.innerHTML =
                     '<strong>Location:</strong> GPS accuracy is unavailable. Enable precise location or use a GPS-enabled device.';
+                connectGpsButton.disabled = false;
+                connectGpsButton.textContent = 'Retry GPS connection';
+                getWeather(latitude, longitude);
                 showRemainingEstimateUnavailable();
                 return;
             }
@@ -453,10 +474,15 @@
                 locationInfoEl.innerHTML =
                     `<strong>Location:</strong> Waiting for precise GPS (current accuracy ±${Math.round(accuracy)} m). ` +
                     'Enable precise location or use a GPS-enabled device.';
+                connectGpsButton.disabled = false;
+                connectGpsButton.textContent = 'Retry GPS connection';
+                getWeather(latitude, longitude);
                 showRemainingEstimateUnavailable();
                 return;
             }
             latestLocation = { latitude, longitude };
+            connectGpsButton.disabled = false;
+            connectGpsButton.textContent = 'GPS connected · reconnect';
             locationInfoEl.innerHTML =
                 `<strong>Location:</strong> ${latitude.toFixed(4)}, ${longitude.toFixed(4)} ` +
                 `(±${Math.round(accuracy)} m)`;
@@ -488,6 +514,8 @@
 
         function handleLocationError(error) {
             locationInfoEl.innerHTML = `<strong>Location Error:</strong> ${error.message}`;
+            connectGpsButton.disabled = false;
+            connectGpsButton.textContent = 'Retry GPS connection';
             showRemainingEstimateUnavailable();
         }
 
@@ -604,19 +632,45 @@
         }
         
         async function getWeather(lat, lon) {
+            if (Date.now() - lastWeatherFetchAt < 5 * 60 * 1000) return;
+            lastWeatherFetchAt = Date.now();
             try {
-                if (!OPENWEATHER_API_KEY) throw new Error('Weather service is not configured.');
-                const url = `https://api.openweathermap.org/data/2.5/weather?lat=${lat}&lon=${lon}&appid=${OPENWEATHER_API_KEY}&units=metric`;
-                const response = await fetch(url);
+                const params = new URLSearchParams({
+                    latitude: String(lat),
+                    longitude: String(lon),
+                    current: 'temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m',
+                    timezone: 'auto'
+                });
+                const response = await fetch(`https://api.open-meteo.com/v1/forecast?${params}`);
+                if (!response.ok) throw new Error(`Weather request failed (${response.status}).`);
                 const data = await response.json();
-                if (data.weather) {
-                    weatherInfoEl.innerHTML = `<strong>Weather:</strong> ${data.main.temp}°C, ${data.weather[0].description}`;
-                } else {
-                    weatherInfoEl.innerHTML = '<strong>Weather:</strong> Could not fetch.';
+                const current = data.current;
+                if (!current || !Number.isFinite(current.temperature_2m) || !Number.isFinite(current.weather_code)) {
+                    throw new Error('Weather service returned invalid current conditions.');
                 }
+                const description = describeWeatherCode(current.weather_code);
+                weatherInfoEl.textContent =
+                    `Weather: ${current.temperature_2m}°C, ${description}, wind ${current.wind_speed_10m} km/h`;
+                lastWeatherFetchAt = Date.now();
             } catch (error) {
-                weatherInfoEl.innerHTML = `<strong>Weather:</strong> Could not fetch.`;
+                console.warn('Could not fetch current weather:', error);
+                weatherInfoEl.textContent = 'Weather: Temporarily unavailable; will retry shortly.';
+                lastWeatherFetchAt = Date.now() - 4 * 60 * 1000;
             }
+        }
+
+        function describeWeatherCode(code) {
+            if (code === 0) return 'Clear sky';
+            if (code === 1) return 'Mainly clear';
+            if (code === 2) return 'Partly cloudy';
+            if (code === 3) return 'Overcast';
+            if (code === 45 || code === 48) return 'Fog';
+            if ([51, 53, 55, 56, 57].includes(code)) return 'Drizzle';
+            if ([61, 63, 65, 66, 67].includes(code)) return 'Rain';
+            if ([71, 73, 75, 77, 85, 86].includes(code)) return 'Snow';
+            if ([80, 81, 82].includes(code)) return 'Rain showers';
+            if ([95, 96, 99].includes(code)) return 'Thunderstorm';
+            return 'Conditions unavailable';
         }
 
         // --- CAMERA & IN-BROWSER PEOPLE DETECTION ---
