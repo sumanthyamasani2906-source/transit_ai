@@ -446,12 +446,14 @@
             if (!Number.isFinite(accuracy) || accuracy < 0) {
                 locationInfoEl.innerHTML =
                     '<strong>Location:</strong> GPS accuracy is unavailable. Enable precise location or use a GPS-enabled device.';
+                showRemainingEstimateUnavailable();
                 return;
             }
             if (accuracy > MAX_LOCATION_ACCURACY_METERS) {
                 locationInfoEl.innerHTML =
                     `<strong>Location:</strong> Waiting for precise GPS (current accuracy ±${Math.round(accuracy)} m). ` +
                     'Enable precise location or use a GPS-enabled device.';
+                showRemainingEstimateUnavailable();
                 return;
             }
             latestLocation = { latitude, longitude };
@@ -486,6 +488,14 @@
 
         function handleLocationError(error) {
             locationInfoEl.innerHTML = `<strong>Location Error:</strong> ${error.message}`;
+            showRemainingEstimateUnavailable();
+        }
+
+        function showRemainingEstimateUnavailable() {
+            destinationInfoEl.innerHTML =
+                '<strong>Remaining distance:</strong> Unavailable until precise GPS is available';
+            etaInfoEl.innerHTML =
+                '<strong>Remaining ETA:</strong> Unavailable until precise GPS is available';
         }
         
         // --- DYNAMIC ROUTE LOGIC ---
