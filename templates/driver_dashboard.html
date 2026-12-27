@@ -113,6 +113,7 @@
         // --- CONFIGURATION ---
         const OPENWEATHER_API_KEY = {{ OPENWEATHER_API_KEY|tojson }};
         const ARRIVAL_THRESHOLD_METERS = 150; // How close to a stop to consider it "visited"
+        const MAX_LOCATION_ACCURACY_METERS = 1000;
 
         // --- DOM ELEMENTS ---
         const welcomeMessageEl = document.getElementById('welcome-message');
@@ -283,11 +284,6 @@
         function initializeMap() {
             map = L.map('map').setView([20.5937, 78.9629], 5);
             L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png').addTo(map);
-            const busIcon = L.icon({
-                iconUrl: 'https://img.icons8.com/plasticine/100/000000/bus.png',
-                iconSize: [40, 40], iconAnchor: [20, 20], popupAnchor: [0, -20]
-            });
-            busMarker = L.marker([20.5937, 78.9629], { title: "My Location", icon: busIcon }).addTo(map);
             stopMarkersLayer = L.layerGroup().addTo(map);
             setTimeout(() => map.invalidateSize(), 0);
         }
@@ -441,14 +437,40 @@
                 locationInfoEl.innerHTML = `<strong>Location is not supported by your browser.</strong>`;
                 return;
             }
-            navigator.geolocation.watchPosition(handleLocationUpdate, handleLocationError, { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 });
+            navigator.geolocation.watchPosition(handleLocationUpdate, handleLocationError, { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 });
         }
         
         function handleLocationUpdate(position) {
             const { latitude, longitude } = position.coords;
+            const accuracy = position.coords.accuracy;
+            if (!Number.isFinite(accuracy) || accuracy < 0) {
+                locationInfoEl.innerHTML =
+                    '<strong>Location:</strong> GPS accuracy is unavailable. Enable precise location or use a GPS-enabled device.';
+                return;
+            }
+            if (accuracy > MAX_LOCATION_ACCURACY_METERS) {
+                locationInfoEl.innerHTML =
+                    `<strong>Location:</strong> Waiting for precise GPS (current accuracy ±${Math.round(accuracy)} m). ` +
+                    'Enable precise location or use a GPS-enabled device.';
+                return;
+            }
             latestLocation = { latitude, longitude };
-            locationInfoEl.innerHTML = `<strong>Location:</strong> ${latitude.toFixed(4)}, ${longitude.toFixed(4)}`;
-            busMarker.setLatLng([latitude, longitude]);
+            locationInfoEl.innerHTML =
+                `<strong>Location:</strong> ${latitude.toFixed(4)}, ${longitude.toFixed(4)} ` +
+                `(±${Math.round(accuracy)} m)`;
+            if (busMarker) {
+                busMarker.setLatLng([latitude, longitude]);
+            } else {
+                busMarker = L.marker([latitude, longitude], {
+                    title: 'My Location',
+                    icon: L.icon({
+                        iconUrl: 'https://img.icons8.com/plasticine/100/000000/bus.png',
+                        iconSize: [40, 40],
+                        iconAnchor: [20, 20],
+                        popupAnchor: [0, -20]
+                    })
+                }).addTo(map);
+            }
             if (!routePolyline && !scheduledRoutePolyline) {
                 if (!lastUpdateTime) map.setView([latitude, longitude], 14);
                 else map.panTo([latitude, longitude]);
