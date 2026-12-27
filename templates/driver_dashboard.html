@@ -60,8 +60,9 @@
                     <div class="space-y-3">
                         <div id="weather-info"><strong>Weather:</strong> Fetching...</div>
                         <div id="location-info"><strong>Location:</strong> Initializing...</div>
-                        <div id="destination-info" class="text-purple-600 font-semibold"><strong>Destination:</strong> Calculating...</div>
-                        <div id="eta-info" class="text-purple-600"><strong>ETA:</strong> Calculating...</div>
+                        <div id="destination-info" class="text-purple-600 font-semibold"><strong>Remaining distance:</strong> Calculating...</div>
+                        <div id="eta-info" class="text-purple-600"><strong>Remaining ETA:</strong> Calculating...</div>
+                        <div id="route-estimate-info" class="text-sm text-gray-600"><strong>Full route:</strong> Calculating...</div>
                         <div id="upcoming-stop-info" class="text-indigo-600 font-bold"></div>
                         <div id="update-status" class="text-sm text-gray-500">Awaiting first update...</div>
                     </div>
@@ -122,6 +123,7 @@
         const updateStatusEl = document.getElementById('update-status');
         const destinationInfoEl = document.getElementById('destination-info');
         const etaInfoEl = document.getElementById('eta-info');
+        const routeEstimateInfoEl = document.getElementById('route-estimate-info');
         const upcomingStopInfoEl = document.getElementById('upcoming-stop-info');
         const videoEl = document.getElementById('live-video');
         const modelStatusEl = document.getElementById('model-status');
@@ -410,6 +412,13 @@
                 if (!routeData.features || !routeData.features.length) {
                     throw new Error('Directions service returned no route geometry.');
                 }
+                const summary = routeData.features[0].properties.summary;
+                if (!Number.isFinite(summary?.distance) || !Number.isFinite(summary?.duration)) {
+                    throw new Error('Directions service returned invalid distance or ETA.');
+                }
+                routeEstimateInfoEl.innerHTML =
+                    `<strong>Full route (${scheduledStops[0].name} to ${scheduledStops[scheduledStops.length - 1].name}):</strong> ` +
+                    `${(summary.distance / 1000).toFixed(2)} km · ETA ${formatDuration(summary.duration)}`;
                 if (scheduledRoutePolyline) map.removeLayer(scheduledRoutePolyline);
                 scheduledRoutePolyline = L.geoJSON(routeData, {
                     style: { color: '#64748b', weight: 5, opacity: 0.75, dashArray: '8 7' }
@@ -420,6 +429,7 @@
                 stopMarkersLayer.eachLayer(marker => marker.bringToFront());
             } catch (error) {
                 console.error('Could not draw the full scheduled route:', error);
+                routeEstimateInfoEl.innerHTML = '<strong>Full route:</strong> Distance and ETA unavailable';
             }
         }
 
@@ -480,7 +490,7 @@
                 const remainingStops = scheduledStops.filter(stop => !stop.visited);
                 if (remainingStops.length === 0) {
                     destinationInfoEl.innerHTML = `<strong>Destination:</strong> ✅ Arrived!`;
-                    etaInfoEl.textContent = 'Route complete!';
+                    etaInfoEl.textContent = 'Remaining ETA: Route complete!';
                     upcomingStopInfoEl.textContent = '';
                     if (routePolyline) map.removeLayer(routePolyline);
                     isUpdatingRoute = false;
@@ -501,8 +511,8 @@
                 const routeData = await getDrivingRoute(waypoints);
                 if (!routeData.features || !routeData.features.length) throw new Error('Directions service returned no route geometry.');
                 const summary = routeData.features[0].properties.summary;
-                destinationInfoEl.innerHTML = `<strong>Destination:</strong> ${(summary.distance / 1000).toFixed(2)} km away`;
-                etaInfoEl.innerHTML = `<strong>ETA:</strong> ${formatDuration(summary.duration)}`;
+                destinationInfoEl.innerHTML = `<strong>Remaining distance:</strong> ${(summary.distance / 1000).toFixed(2)} km`;
+                etaInfoEl.innerHTML = `<strong>Remaining ETA:</strong> ${formatDuration(summary.duration)}`;
                 if (nextStop) {
                     upcomingStopInfoEl.innerHTML = `Next scheduled stop: <strong>${nextStop.name}</strong>`;
                 } else {
